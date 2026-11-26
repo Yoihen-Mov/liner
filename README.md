@@ -6,7 +6,7 @@ This is the v1 web prototype described in the Liner PRD.
 
 ## Run it
 
-Requires Node.js 24 or later (it uses the built-in `node:sqlite`); `.node-version` pins 26.
+Requires Node.js 24 or later; `.node-version` pins 26.
 
 ```bash
 npm install
@@ -18,22 +18,29 @@ npm run dev    # http://localhost:3000
 
 Stop the dev server before re-seeding: the seed replaces the database file the server has open.
 
-## Deploy to Render
+## Deploy for free (Render + Turso)
 
-`render.yaml` is a Render Blueprint: one Node web service with a 1 GB persistent disk that holds the SQLite database at `/var/data/liner.db`. It costs about $7.25 a month (the $7 `0.5c-512mb` instance plus $0.25 for the disk). Disks need a paid instance, so the free tier won't work.
+The app runs on Render's free web service, and the data lives in a free Turso database (hosted SQLite). Neither needs a card for these tiers, as of November 2026. `render.yaml` is the Render Blueprint.
 
-1. Push this folder to a GitHub repository (private is fine).
-2. In the Render Dashboard, choose **New › Blueprint**, connect the repository and click **Apply**. Render runs `npm ci && npm run build`, then `npm run start`, and waits for `/api/health` to answer.
-3. Open the `onrender.com` URL and sign up.
-4. To moderate, open the service's **Shell** tab and run `npm run make-moderator -- <your username>`. Reports then appear at `/mod`.
+1. **Turso:** sign up at [turso.tech](https://turso.tech), create a database (any name, such as `liner`) in the location closest to your Render region (Render's default is Oregon, US West), then copy its URL (`libsql://…`) and create a token for it.
+2. **Render:** choose **New › Blueprint**, connect this GitHub repository, paste the Turso URL and token into `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`, and click **Apply**. Render builds the app and waits for `/api/health`, which also creates the tables on the first run.
+3. Open the `onrender.com` address and sign up.
+4. **Make yourself a moderator** from this Mac (Render's free tier has no Shell), using the same two values:
 
-Every push to the default branch deploys again. Good to know:
+   ```bash
+   TURSO_DATABASE_URL=libsql://… TURSO_AUTH_TOKEN=… npm run make-moderator -- <your username>
+   ```
 
-- **The site starts empty.** `npm run seed` is for local development and refuses to run on Render. Albums enter the catalog the first time anyone searches for or opens them.
-- **Only `/var/data` persists.** Render snapshots the disk daily and keeps snapshots for 7 days. The disk isn't mounted during the build, so the build never opens the database.
-- **Deploys have a few seconds of downtime.** A service with a disk stops the old instance before starting the new one, and it can't scale past one instance. Moving to Postgres removes both limits.
-- **Optional environment variables** (Dashboard › Environment): `SITE_URL` once you add a custom domain, so link previews use it; `MUSICBRAINZ_CONTACT` with an email MusicBrainz can reach you at (defaults to the site URL); `LASTFM_API_KEY` to turn on Last.fm imports.
-- **If the build can't find Node 26**, add `NODE_VERSION` = `24` in the Dashboard. Node 24 has everything the app uses, but it has only been tested on 26.
+Every push to `main` deploys again. Good to know:
+
+- **It sleeps.** After 15 minutes without visitors, Render stops the free service; the next visit takes about a minute to wake it. 750 free hours a month is enough to run one service all month.
+- **The site starts empty.** `npm run seed` is for local development and refuses to run against Turso or on Render. Albums enter the catalog the first time anyone searches for or opens them.
+- **Imports pause while it sleeps** and pick up again the next time the member opens `/import`.
+- **Free limits:** Turso's free plan has 5 GB of storage, 500 million row reads and 10 million row writes a month, and one day of point-in-time restore.
+- **Turso is being acquired by Supabase** (announced October 2026). Turso says existing databases keep running; pricing could change later.
+- **Local development is unchanged.** Without `TURSO_DATABASE_URL`, the app uses `db/liner.db`.
+- **Optional environment variables** (Render › Environment): `SITE_URL` once you add a custom domain, so link previews use it; `MUSICBRAINZ_CONTACT` with an email MusicBrainz can reach you at (defaults to the site URL); `LASTFM_API_KEY` to turn on Last.fm imports.
+- **If the build can't find Node 26**, add `NODE_VERSION` = `24` in Render. Node 24 has everything the app uses, but it has only been tested on 26.
 
 ## What works
 
@@ -54,11 +61,11 @@ Every push to the default branch deploys again. Good to know:
 ## How it’s built
 
 - **Next.js 16** (App Router, Cache Components). Every page streams its data inside `<Suspense>` with a skeleton; `currentUser()` in `src/lib/auth.ts` marks the request-time boundary.
-- **SQLite** via `node:sqlite`, with plain SQL in `src/lib/queries.ts` and `db/schema.sql`, kept close to portable so it can move to Postgres.
+- **SQLite through libSQL** (`@libsql/client`, wrapped in `src/lib/db.ts`): a local file in development, a Turso database in production. Plain SQL in `src/lib/queries.ts` and `db/schema.sql`; independent queries on a page run in parallel, since each one is a network round trip in production.
 - **Server Actions** for every write (`src/lib/actions.ts`), with optimistic UI on toggles.
 - **MusicBrainz** (`src/lib/musicbrainz.ts`) is the catalog, rate-limited to one request a second with retry on 503. Covers come from the Cover Art Archive.
 - **Design system** in `src/app/globals.css`: dark and light themes from the system setting, Instrument Serif and Inter, one orange accent.
 
 ## Not built yet
 
-Every P0 requirement in the PRD is built, plus P1 track ratings, imports, notifications and taste match. Still open: limiting deeper stats and the full Year in Liner to Liner Pro, rating-manipulation detection (T2), the weekly email digest, Liner Pro billing, and the iOS app. Imports run inside the web server process, so a serverless host (Vercel, Netlify) would need a job queue and a hosted database instead; Render's long-running server is the right shape for now.
+Every P0 requirement in the PRD is built, plus P1 track ratings, imports, notifications and taste match. Still open: limiting deeper stats and the full Year in Liner to Liner Pro, rating-manipulation detection (T2), the weekly email digest, Liner Pro billing, and the iOS app. Imports run inside the web server process, so a serverless host (Vercel, Netlify) would need a job queue instead; Render's long-running server is the right shape for now.

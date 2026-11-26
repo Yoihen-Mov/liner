@@ -1,8 +1,9 @@
 // Gives a member the moderator role (or takes it away), so they can open /mod.
 // Usage: npm run make-moderator -- <username>           grant
 //        npm run make-moderator -- <username> --remove  revoke
-// Uses LINER_DB when set (on Render: the persistent disk), otherwise db/liner.db.
-import { DatabaseSync } from "node:sqlite";
+// Talks to Turso when TURSO_DATABASE_URL and TURSO_AUTH_TOKEN are set (copy them from the Render
+// dashboard), otherwise to the local database (LINER_DB or db/liner.db).
+import { createClient } from "@libsql/client";
 import { existsSync } from "node:fs";
 import path from "node:path";
 
@@ -12,18 +13,24 @@ if (!username || (flag && flag !== "--remove")) {
   process.exit(1);
 }
 
-const dbFile = process.env.LINER_DB ?? path.resolve(import.meta.dirname, "..", "db", "liner.db");
-if (!existsSync(dbFile)) {
-  console.error(`No database at ${dbFile}. Start the app once (or set LINER_DB) first.`);
-  process.exit(1);
+let client;
+if (process.env.TURSO_DATABASE_URL) {
+  client = createClient({ url: process.env.TURSO_DATABASE_URL, authToken: process.env.TURSO_AUTH_TOKEN });
+} else {
+  const file = process.env.LINER_DB ?? path.resolve(import.meta.dirname, "..", "db", "liner.db");
+  if (!existsSync(file)) {
+    console.error(`No database at ${file}. Start the app once (or set LINER_DB) first.`);
+    process.exit(1);
+  }
+  client = createClient({ url: `file:${path.relative(process.cwd(), file) || file}`, timeout: 5000 });
 }
 
-const db = new DatabaseSync(dbFile);
-db.exec("PRAGMA busy_timeout = 5000;");
+const name = username.replace(/^@/, "");
 const role = flag === "--remove" ? "member" : "moderator";
-const { changes } = db.prepare("UPDATE users SET role = ? WHERE username = ? COLLATE NOCASE").run(role, username.replace(/^@/, ""));
-if (!changes) {
-  console.error(`No member called @${username.replace(/^@/, "")}. They need to sign up first.`);
+const { rowsAffected } = await client.execute({ sql: "UPDATE users SET role = ? WHERE username = ? COLLATE NOCASE", args: [role, name] });
+client.close();
+if (!rowsAffected) {
+  console.error(`No member called @${name}. They need to sign up first.`);
   process.exit(1);
 }
-console.log(role === "moderator" ? `@${username} is now a moderator.` : `@${username} is no longer a moderator.`);
+console.log(role === "moderator" ? `@${name} is now a moderator.` : `@${name} is no longer a moderator.`);

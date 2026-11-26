@@ -29,10 +29,10 @@ async function ListContent({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const me = await currentUser();
   const listId = Number(id);
-  const list = Number.isInteger(listId) ? getList(listId) : undefined;
+  const list = Number.isInteger(listId) ? await getList(listId) : undefined;
   if (!list) notFound();
   const isMine = me?.id === list.user_id;
-  const rel = me && !isMine ? relationship(me.id, list.user_id) : null;
+  const [rel, items] = await Promise.all([me && !isMine ? relationship(me.id, list.user_id) : null, listItems(listId)]);
   if ((list.hidden_at && !isMine) || list.suspended_at || rel?.blocked || rel?.blockedBy) {
     return (
       <div className="shell page" style={{ maxWidth: 640 }}>
@@ -42,7 +42,6 @@ async function ListContent({ params }: { params: Promise<{ id: string }> }) {
       </div>
     );
   }
-  const items = listItems(listId);
 
   return (
     <div className="shell page stack">

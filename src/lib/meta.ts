@@ -9,10 +9,9 @@ import { starText, year } from "./format";
  */
 const clip = (s: string, n = 155) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 
-export function albumMeta(id: string): Metadata {
-  const a = getAlbum(id);
+export async function albumMeta(id: string): Promise<Metadata> {
+  const [a, stats] = await Promise.all([getAlbum(id), albumStats(id)]);
   if (!a) return { title: "Album" };
-  const stats = albumStats(id);
   const title = `${a.title} by ${a.artist_credit}`;
   const rated = stats.avg ? `Rated ${stats.avg.toFixed(1)} out of 5 by ${stats.count} ${stats.count === 1 ? "member" : "members"}. ` : "";
   const description = `${rated}${a.primary_type || "Album"}${a.first_release_date ? `, ${year(a.first_release_date)}` : ""}. Tracklist, reviews and lists on Liner.`;
@@ -20,15 +19,15 @@ export function albumMeta(id: string): Metadata {
   return { title, description, openGraph: { title, description, images: [image] }, twitter: { card: "summary", images: [image] } };
 }
 
-export function artistMeta(id: string): Metadata {
-  const a = getArtist(id);
+export async function artistMeta(id: string): Promise<Metadata> {
+  const a = await getArtist(id);
   if (!a) return { title: "Artist" };
   return { title: a.name, description: `Albums and EPs by ${a.name}, rated and reviewed by members on Liner.` };
 }
 
-export function reviewMeta(logId: number): Metadata {
-  const r = Number.isInteger(logId) ? getReview(logId, 0) : undefined;
-  if (!r || getMember(r.username)?.suspended_at) return { title: "Review" };
+export async function reviewMeta(logId: number): Promise<Metadata> {
+  const r = Number.isInteger(logId) ? await getReview(logId, 0) : undefined;
+  if (!r || (await getMember(r.username))?.suspended_at) return { title: "Review" };
   const verb = r.review ? "review" : "diary entry";
   const title = `${r.display_name}’s ${verb} of ${r.title}`;
   const stars = r.rating ? `${starText(r.rating)} out of 5. ` : "";
@@ -40,15 +39,15 @@ export function reviewMeta(logId: number): Metadata {
   };
 }
 
-export function memberMeta(username: string, page?: "diary" | "lists" | "stats"): Metadata {
-  const m = getMember(username);
+export async function memberMeta(username: string, page?: "diary" | "lists" | "stats"): Promise<Metadata> {
+  const m = await getMember(username);
   if (!m || m.suspended_at) return { title: "Profile" };
   const title = page === "stats" ? `${m.display_name}’s listening stats` : page === "diary" ? `${m.display_name}’s diary` : page === "lists" ? `${m.display_name}’s lists` : `${m.display_name} (@${m.username})`;
   return { title, description: m.bio || `${m.display_name}’s music diary, ratings and reviews on Liner.` };
 }
 
-export function listMeta(id: number): Metadata {
-  const l = Number.isInteger(id) ? getList(id) : undefined;
+export async function listMeta(id: number): Promise<Metadata> {
+  const l = Number.isInteger(id) ? await getList(id) : undefined;
   if (!l || l.hidden_at || l.suspended_at) return { title: "List" };
   return { title: `${l.title}, a list by ${l.display_name}`, description: clip(l.description || `A ${l.ranked ? "ranked " : ""}list of albums on Liner.`) };
 }

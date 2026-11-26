@@ -22,9 +22,8 @@ async function HomeContent() {
   return me ? <Feed me={me} /> : <Landing />;
 }
 
-function Landing() {
-  const popular = popularAlbums(12);
-  const reviews = recentReviews(0, 3);
+async function Landing() {
+  const [popular, reviews] = await Promise.all([popularAlbums(12), recentReviews(0, 3)]);
   return (
     <div className="shell">
       <section className="hero">
@@ -69,11 +68,10 @@ function Landing() {
   );
 }
 
-function Feed({ me }: { me: User }) {
-  const items = feed(me.id);
-  const queue = queueFor(me.id).slice(0, 3);
-  const popular = popularAlbums(6);
-  const suggestions = suggestedMembers(me.id, 3).map((m) => ({ ...m, match: tasteMatch(me.id, m.id).score }));
+async function Feed({ me }: { me: User }) {
+  const [items, queued, popular, members] = await Promise.all([feed(me.id), queueFor(me.id), popularAlbums(6), suggestedMembers(me.id, 3)]);
+  const queue = queued.slice(0, 3);
+  const suggestions = await Promise.all(members.map(async (m) => ({ ...m, match: (await tasteMatch(me.id, m.id)).score })));
   return (
     <div className="shell page">
       <div className="two-col">

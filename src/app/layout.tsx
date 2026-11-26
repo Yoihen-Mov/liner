@@ -37,7 +37,7 @@ async function NavUser() {
       </>
     );
   }
-  const unread = unreadCount(me.id);
+  const [unread, openReports] = await Promise.all([unreadCount(me.id), me.role === "moderator" ? openReportCount() : undefined]);
   return (
     <>
       <LogTrigger />
@@ -47,7 +47,7 @@ async function NavUser() {
         </svg>
         {unread ? <span className="badge">{unread > 9 ? "9+" : unread}</span> : null}
       </Link>
-      <UserMenu username={me.username} name={me.display_name} openReports={me.role === "moderator" ? openReportCount() : undefined} />
+      <UserMenu username={me.username} name={me.display_name} openReports={openReports} />
     </>
   );
 }

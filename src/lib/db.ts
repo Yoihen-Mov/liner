@@ -1,27 +1,26 @@
 import "server-only";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { readFileSync, mkdirSync } from "node:fs";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { createClient, type Client, type InValue, type ResultSet, type Transaction } from "@libsql/client";
 
-// The schema ships with the code; the database file can live elsewhere (on Render, the persistent disk)
+// The schema ships with the code; the data lives in Turso in production, or a local file in development
 const DB_DIR = path.join(process.cwd(), "db");
-const DB_FILE = process.env.LINER_DB ?? path.join(DB_DIR, "liner.db");
 
-declare global {
-  // Reuse one connection across hot reloads in development
-  var __linerDb: DatabaseSync | undefined;
+/** True when the app talks to a hosted libSQL database (Turso) instead of a local file. */
+export const isRemote = () => !!process.env.TURSO_DATABASE_URL;
+
+function open(): Client {
+  const url = process.env.TURSO_DATABASE_URL;
+  if (url) return createClient({ url, authToken: process.env.TURSO_AUTH_TOKEN });
+  const file = process.env.LINER_DB ?? path.join(DB_DIR, "liner.db");
+  mkdirSync(path.dirname(file), { recursive: true });
+  // A relative URL avoids escaping spaces in the absolute path; the busy timeout lets requests queue for the write lock
+  const rel = path.relative(process.cwd(), file);
+  return createClient({ url: `file:${rel.startsWith("..") || path.isAbsolute(rel) ? file : rel}`, timeout: 5000 });
 }
 
-function open(): DatabaseSync {
-  mkdirSync(path.dirname(DB_FILE), { recursive: true });
-  const db = new DatabaseSync(DB_FILE);
-  // Set the busy timeout first so concurrent openers (build workers, dev reloads) wait instead of failing
-  db.exec("PRAGMA busy_timeout = 5000;");
-  db.exec("PRAGMA journal_mode = WAL;");
-  return db;
-}
-
-/** Columns added after the first release. CREATE TABLE IF NOT EXISTS won't add them to an existing file. */
+/** Columns added after the first release. CREATE TABLE IF NOT EXISTS won't add them to an existing database. */
 const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["users", "role", "TEXT NOT NULL DEFAULT 'member'"],
   ["users", "suspended_at", "TEXT"],
@@ -32,54 +31,92 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["albums", "genres_fetched_at", "TEXT"],
 ];
 
-function migrate(db: DatabaseSync) {
+async function prepare(db: Client) {
+  if (!isRemote()) await db.execute("PRAGMA journal_mode = WAL");
+  await db.executeMultiple(readFileSync(path.join(DB_DIR, "schema.sql"), "utf8"));
   for (const [table, column, definition] of ADDED_COLUMNS) {
-    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
-    if (!cols.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    const cols = await db.execute(`PRAGMA table_info(${table})`);
+    if (!cols.rows.some((c) => c.name === column)) await db.execute(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   }
 }
 
-let schemaApplied = false;
-
-/**
- * Opened on first use, so importing this module never touches the file. The schema and column
- * migrations run once per module load, which also picks up schema changes on a dev hot reload.
- */
-function conn(): DatabaseSync {
-  const db = (globalThis.__linerDb ??= open());
-  if (!schemaApplied) {
-    db.exec(readFileSync(path.join(DB_DIR, "schema.sql"), "utf8"));
-    migrate(db);
-    schemaApplied = true;
-  }
-  return db;
+declare global {
+  // One client and one schema check per server process, kept across dev hot reloads
+  var __linerLibsql: { client: Client; ready: Promise<void> } | undefined;
 }
+
+/** Opened on first use, so importing this module (or building the app) never touches the database. */
+function connect(): Promise<Client> {
+  if (!globalThis.__linerLibsql) {
+    const client = open();
+    const ready = prepare(client).catch((e) => {
+      globalThis.__linerLibsql = undefined; // try again on the next request
+      throw e;
+    });
+    globalThis.__linerLibsql = { client, ready };
+  }
+  const { client, ready } = globalThis.__linerLibsql;
+  return ready.then(() => client);
+}
+
+/* ---------- Queries ---------- */
 
 type Row = Record<string, unknown>;
+export type Param = InValue;
 
-/** Rows come back with a null prototype; spread them so they can cross into Client Components. */
-export function all<T = Row>(sql: string, ...params: SQLInputValue[]): T[] {
-  return conn().prepare(sql).all(...params).map((r) => ({ ...r }) as T);
+// Inside tx(), every query goes through the open transaction instead of the shared client
+const currentTx = new AsyncLocalStorage<Transaction>();
+
+async function execute(sql: string, args: Param[]): Promise<ResultSet> {
+  const t = currentTx.getStore();
+  if (t) return t.execute({ sql, args });
+  return (await connect()).execute({ sql, args });
 }
 
-export function get<T = Row>(sql: string, ...params: SQLInputValue[]): T | undefined {
-  const r = conn().prepare(sql).get(...params);
-  return r ? ({ ...r } as T) : undefined;
+/** libSQL rows are array-like; turn them into plain objects so they can cross into Client Components. */
+function objects<T>(rs: ResultSet): T[] {
+  return rs.rows.map((r) => {
+    const o: Row = {};
+    rs.columns.forEach((c, i) => (o[c] = r[i]));
+    return o as T;
+  });
 }
 
-export function run(sql: string, ...params: SQLInputValue[]) {
-  return conn().prepare(sql).run(...params);
+export async function all<T = Row>(sql: string, ...params: Param[]): Promise<T[]> {
+  return objects<T>(await execute(sql, params));
 }
 
-export function tx<T>(fn: () => T): T {
-  const db = conn();
-  db.exec("BEGIN");
+export async function get<T = Row>(sql: string, ...params: Param[]): Promise<T | undefined> {
+  return objects<T>(await execute(sql, params))[0];
+}
+
+export async function run(sql: string, ...params: Param[]): Promise<{ changes: number; lastInsertRowid: number }> {
+  const rs = await execute(sql, params);
+  return { changes: rs.rowsAffected, lastInsertRowid: Number(rs.lastInsertRowid ?? 0) };
+}
+
+/** For "SELECT COUNT(*) AS n ..." queries. */
+export async function count(sql: string, ...params: Param[]): Promise<number> {
+  return Number((await get<{ n: number }>(sql, ...params))?.n ?? 0);
+}
+
+/** True when the query returns at least one row. */
+export async function exists(sql: string, ...params: Param[]): Promise<boolean> {
+  return !!(await get(sql, ...params));
+}
+
+/** Runs fn in one write transaction. Queries made with all/get/run inside it join the transaction. */
+export async function tx<T>(fn: () => Promise<T>): Promise<T> {
+  if (currentTx.getStore()) return fn();
+  const t = await (await connect()).transaction("write");
   try {
-    const out = fn();
-    db.exec("COMMIT");
+    const out = await currentTx.run(t, fn);
+    await t.commit();
     return out;
   } catch (e) {
-    db.exec("ROLLBACK");
+    await t.rollback().catch(() => undefined);
     throw e;
+  } finally {
+    t.close();
   }
 }

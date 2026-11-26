@@ -6,7 +6,7 @@ import { randomBytes, scryptSync } from "node:crypto";
 import path from "node:path";
 
 // The seed wipes the database, so it never runs against a deployed one
-if (process.env.LINER_DB || process.env.RENDER) {
+if (process.env.LINER_DB || process.env.TURSO_DATABASE_URL || process.env.RENDER) {
   console.error("npm run seed replaces the whole database and is for local development only. Not running it here.");
   process.exit(1);
 }

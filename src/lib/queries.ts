@@ -1,5 +1,5 @@
 import "server-only";
-import { all, get } from "./db";
+import { all, count as countOf, exists, get } from "./db";
 
 export type AlbumCard = {
   id: string;
@@ -73,11 +73,15 @@ export const getTracks = (id: string) =>
     id,
   );
 
-export function albumStats(id: string) {
-  const rows = all<{ rating: number; n: number }>(
-    "SELECT rating, COUNT(*) AS n FROM ratings WHERE album_id = ? AND rating IS NOT NULL GROUP BY rating",
-    id,
-  );
+export async function albumStats(id: string) {
+  const [rows, likes, listeners] = await Promise.all([
+    all<{ rating: number; n: number }>(
+      "SELECT rating, COUNT(*) AS n FROM ratings WHERE album_id = ? AND rating IS NOT NULL GROUP BY rating",
+      id,
+    ),
+    countOf("SELECT COUNT(*) AS n FROM ratings WHERE album_id = ? AND liked = 1", id),
+    countOf("SELECT COUNT(DISTINCT user_id) AS n FROM logs WHERE album_id = ?", id),
+  ]);
   const histogram = Array<number>(10).fill(0);
   let sum = 0;
   let count = 0;
@@ -86,19 +90,16 @@ export function albumStats(id: string) {
     sum += r.rating * r.n;
     count += r.n;
   }
-  const likes = get<{ n: number }>("SELECT COUNT(*) AS n FROM ratings WHERE album_id = ? AND liked = 1", id)!.n;
-  const listeners = get<{ n: number }>("SELECT COUNT(DISTINCT user_id) AS n FROM logs WHERE album_id = ?", id)!.n;
   return { avg: count ? sum / count / 2 : null, count, histogram, likes, listeners };
 }
 
-export function myAlbumState(albumId: string, userId: number) {
-  const r = get<{ rating: number | null; liked: number }>(
-    "SELECT rating, liked FROM ratings WHERE user_id = ? AND album_id = ?",
-    userId, albumId,
-  );
-  const logs = get<{ n: number }>("SELECT COUNT(*) AS n FROM logs WHERE user_id = ? AND album_id = ?", userId, albumId)!.n;
-  const queued = !!get("SELECT 1 AS x FROM queue WHERE user_id = ? AND album_id = ?", userId, albumId);
-  const pinned = !!get("SELECT 1 AS x FROM favorites WHERE user_id = ? AND album_id = ?", userId, albumId);
+export async function myAlbumState(albumId: string, userId: number) {
+  const [r, logs, queued, pinned] = await Promise.all([
+    get<{ rating: number | null; liked: number }>("SELECT rating, liked FROM ratings WHERE user_id = ? AND album_id = ?", userId, albumId),
+    countOf("SELECT COUNT(*) AS n FROM logs WHERE user_id = ? AND album_id = ?", userId, albumId),
+    exists("SELECT 1 AS x FROM queue WHERE user_id = ? AND album_id = ?", userId, albumId),
+    exists("SELECT 1 AS x FROM favorites WHERE user_id = ? AND album_id = ?", userId, albumId),
+  ]);
   return { rating: r?.rating ?? null, liked: !!r?.liked, logs, queued, pinned };
 }
 
@@ -116,8 +117,8 @@ export const friendsRatings = (albumId: string, userId: number) =>
  * The average rating from people the viewer follows (requirement D4). Shown before everyone's
  * average, so Liner leads with people you trust rather than a global score.
  */
-export function friendsAverage(albumId: string, userId: number): { avg: number; count: number } | null {
-  const row = get<{ avg: number | null; count: number }>(
+export async function friendsAverage(albumId: string, userId: number): Promise<{ avg: number; count: number } | null> {
+  const row = await get<{ avg: number | null; count: number }>(
     `SELECT AVG(r.rating) / 2.0 AS avg, COUNT(*) AS count
        FROM follows f
        JOIN ratings r ON r.user_id = f.followee_id AND r.album_id = ? AND r.rating IS NOT NULL
@@ -155,7 +156,7 @@ export const artistAlbums = (id: string) =>
 
 /* ---------- Discovery ---------- */
 
-export function popularAlbums(limit = 12) {
+export async function popularAlbums(limit = 12) {
   const q = (window: string) =>
     all<AlbumCard & { n: number; avg: number | null }>(
       `SELECT ${CARD}, COUNT(*) AS n,
@@ -165,7 +166,7 @@ export function popularAlbums(limit = 12) {
         GROUP BY a.id ORDER BY n DESC, MAX(l.created_at) DESC LIMIT ?`,
       window, limit,
     );
-  const week = q("-7 days");
+  const week = await q("-7 days");
   return week.length >= Math.min(6, limit) ? week : q("-90 days");
 }
 
@@ -221,12 +222,13 @@ export const getMember = (username: string) =>
   get<Member>("SELECT id, username, display_name, bio, role, suspended_at FROM users WHERE username = ?", username);
 
 /** How the viewer and another member relate: blocks run both ways, mutes only from the viewer. */
-export function relationship(meId: number, otherId: number) {
-  return {
-    blocked: !!get("SELECT 1 AS x FROM blocks WHERE blocker_id = ? AND blocked_id = ?", meId, otherId),
-    blockedBy: !!get("SELECT 1 AS x FROM blocks WHERE blocker_id = ? AND blocked_id = ?", otherId, meId),
-    muted: !!get("SELECT 1 AS x FROM mutes WHERE muter_id = ? AND muted_id = ?", meId, otherId),
-  };
+export async function relationship(meId: number, otherId: number) {
+  const [blocked, blockedBy, muted] = await Promise.all([
+    exists("SELECT 1 AS x FROM blocks WHERE blocker_id = ? AND blocked_id = ?", meId, otherId),
+    exists("SELECT 1 AS x FROM blocks WHERE blocker_id = ? AND blocked_id = ?", otherId, meId),
+    exists("SELECT 1 AS x FROM mutes WHERE muter_id = ? AND muted_id = ?", meId, otherId),
+  ]);
+  return { blocked, blockedBy, muted };
 }
 
 export const blockedMembers = (meId: number) =>
@@ -243,19 +245,19 @@ export const mutedMembers = (meId: number) =>
     meId,
   );
 
-export function memberStats(userId: number) {
-  const n = (sql: string) => get<{ n: number }>(sql, userId)!.n;
-  return {
-    logs: n("SELECT COUNT(*) AS n FROM logs WHERE user_id = ?"),
-    thisYear: n("SELECT COUNT(*) AS n FROM logs WHERE user_id = ? AND substr(listened_on, 1, 4) = strftime('%Y', 'now')"),
-    reviews: n("SELECT COUNT(*) AS n FROM logs WHERE user_id = ? AND review IS NOT NULL AND review <> ''"),
-    followers: n("SELECT COUNT(*) AS n FROM follows WHERE followee_id = ?"),
-    following: n("SELECT COUNT(*) AS n FROM follows WHERE follower_id = ?"),
-  };
+export async function memberStats(userId: number) {
+  const [logs, thisYear, reviews, followers, following] = await Promise.all([
+    countOf("SELECT COUNT(*) AS n FROM logs WHERE user_id = ?", userId),
+    countOf("SELECT COUNT(*) AS n FROM logs WHERE user_id = ? AND substr(listened_on, 1, 4) = strftime('%Y', 'now')", userId),
+    countOf("SELECT COUNT(*) AS n FROM logs WHERE user_id = ? AND review IS NOT NULL AND review <> ''", userId),
+    countOf("SELECT COUNT(*) AS n FROM follows WHERE followee_id = ?", userId),
+    countOf("SELECT COUNT(*) AS n FROM follows WHERE follower_id = ?", userId),
+  ]);
+  return { logs, thisYear, reviews, followers, following };
 }
 
 export const isFollowing = (me: number, them: number) =>
-  !!get("SELECT 1 AS x FROM follows WHERE follower_id = ? AND followee_id = ?", me, them);
+  exists("SELECT 1 AS x FROM follows WHERE follower_id = ? AND followee_id = ?", me, them);
 
 export const favorites = (userId: number) =>
   all<AlbumCard & { position: number }>(
@@ -277,8 +279,8 @@ export const memberReviews = (userId: number, meId: number, limit = 6) =>
     meId, userId, limit,
   );
 
-export function ratingSpread(userId: number) {
-  const rows = all<{ rating: number; n: number }>(
+export async function ratingSpread(userId: number) {
+  const rows = await all<{ rating: number; n: number }>(
     "SELECT rating, COUNT(*) AS n FROM ratings WHERE user_id = ? AND rating IS NOT NULL GROUP BY rating",
     userId,
   );
@@ -364,23 +366,24 @@ export const queueFor = (userId: number) =>
 
 /* ---------- Search ---------- */
 
-export function searchLocal(q: string) {
+export async function searchLocal(q: string) {
   const like = `%${q.replace(/[%_]/g, "")}%`;
-  return {
-    albums: all<AlbumCard>(
+  const [albums, artists, members] = await Promise.all([
+    all<AlbumCard>(
       `SELECT ${CARD} FROM albums a WHERE a.title LIKE ? OR a.artist_credit LIKE ?
         ORDER BY (SELECT COUNT(*) FROM logs l WHERE l.album_id = a.id) DESC, a.first_release_date DESC LIMIT 6`,
       like, like,
     ),
-    artists: all<{ id: string; name: string; disambiguation: string }>(
+    all<{ id: string; name: string; disambiguation: string }>(
       "SELECT id, name, disambiguation FROM artists WHERE name LIKE ? ORDER BY length(name) LIMIT 4",
       like,
     ),
-    members: all<{ username: string; display_name: string }>(
+    all<{ username: string; display_name: string }>(
       "SELECT username, display_name FROM users WHERE (username LIKE ? OR display_name LIKE ?) AND suspended_at IS NULL LIMIT 4",
       like, like,
     ),
-  };
+  ]);
+  return { albums, artists, members };
 }
 
 /* ---------- Taste match ---------- */
@@ -392,21 +395,23 @@ export type TasteMatch = { score: number | null; overlap: number; bothLoved: Alb
  * 1 − |difference| / 4.5 stars; the mean is pulled toward 50% for small overlaps so that
  * three shared albums can't claim a perfect match. Needs at least three shared albums.
  */
-export function tasteMatch(meId: number, otherId: number): TasteMatch {
-  const rows = all<{ album_id: string; a: number; b: number }>(
+export async function tasteMatch(meId: number, otherId: number): Promise<TasteMatch> {
+  const [rows, bothLoved] = await Promise.all([
+    all<{ album_id: string; a: number; b: number }>(
     `SELECT r1.album_id, r1.rating AS a, r2.rating AS b
        FROM ratings r1 JOIN ratings r2 ON r2.album_id = r1.album_id AND r2.user_id = ?
       WHERE r1.user_id = ? AND r1.rating IS NOT NULL AND r2.rating IS NOT NULL`,
-    otherId, meId,
-  );
-  const bothLoved = all<AlbumCard>(
+      otherId, meId,
+    ),
+    all<AlbumCard>(
     `SELECT ${CARD} FROM ratings r1
        JOIN ratings r2 ON r2.album_id = r1.album_id AND r2.user_id = ?
        JOIN albums a ON a.id = r1.album_id
       WHERE r1.user_id = ? AND r1.rating >= 8 AND r2.rating >= 8
       ORDER BY r1.rating + r2.rating DESC LIMIT 4`,
-    otherId, meId,
-  );
+      otherId, meId,
+    ),
+  ]);
   if (rows.length < 3) return { score: null, overlap: rows.length, bothLoved };
   const agreement = rows.reduce((s, r) => s + (1 - Math.abs(r.a - r.b) / 9), 0);
   const PRIOR = 5;
@@ -430,11 +435,11 @@ export type Notification = {
 };
 
 export const unreadCount = (meId: number) =>
-  get<{ n: number }>(
+  countOf(
     `SELECT COUNT(*) AS n FROM notifications n JOIN users u ON u.id = n.actor_id
       WHERE n.user_id = ? AND n.read_at IS NULL AND ${VISIBLE}`,
     meId, meId,
-  )!.n;
+  );
 
 export const notificationsFor = (meId: number, limit = 60) =>
   all<Notification>(

@@ -18,7 +18,7 @@ type Params = Promise<{ username: string; year: string }>;
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const { username, year } = await params;
-  const m = getMember(username);
+  const m = await getMember(username);
   if (!m || m.suspended_at || !/^\d{4}$/.test(year)) return { title: "Year in Liner" };
   const title = `${m.display_name}’s ${year} in Liner`;
   return { title, description: `${m.display_name}’s year in music: favourite albums, artists and genres.`, openGraph: { title, images: [`/u/${username}/year/${year}/card`] } };
@@ -37,13 +37,13 @@ async function Year({ params }: { params: Params }) {
   const year = Number(y);
   if (!/^\d{4}$/.test(y) || year < 1950 || year > 2100) notFound();
   const me = await currentUser();
-  const member = getMember(username);
+  const member = await getMember(username);
   if (!member) notFound();
-  const access = profileAccess(member, me);
+  const access = await profileAccess(member, me);
   if (access !== "ok") return <GatedProfile member={member} access={access} />;
 
   const s = { userId: member.id, year };
-  const t = totals(s);
+  const t = await totals(s);
   const isMe = me?.id === member.id;
   const name = member.display_name.split(" ")[0];
   const you = isMe ? "you" : name;
@@ -59,16 +59,22 @@ async function Year({ params }: { params: Params }) {
     );
   }
 
-  backfillGenres(loggedAlbumIds(s));
-  const ongoing = year === currentYear();
-  const releasedFav = topRated(s, 1, true)[0];
-  const top = topRated(s, 5);
+  void loggedAlbumIds(s).then(backfillGenres, () => undefined);
+  const [thisYear, released, top, artists, genres, month, gen, friend] = await Promise.all([
+    currentYear(),
+    topRated(s, 1, true),
+    topRated(s, 5),
+    topArtists(s, 1),
+    topGenres(s, 1),
+    busiestMonth(member.id, year),
+    generosity(s),
+    closestFollow(member.id),
+  ]);
+  const ongoing = year === thisYear;
+  const releasedFav = released[0];
   const aoty = releasedFav ?? top[0];
-  const artist = topArtists(s, 1)[0];
-  const genre = topGenres(s, 1).rows[0];
-  const month = busiestMonth(member.id, year);
-  const gen = generosity(s);
-  const friend = closestFollow(member.id);
+  const artist = artists[0];
+  const genre = genres.rows[0];
 
   return (
     <div className="shell page stack recap">

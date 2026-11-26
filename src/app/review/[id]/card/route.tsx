@@ -10,8 +10,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   await connection();
   const { id } = await params;
   const logId = Number(id);
-  const r = Number.isInteger(logId) ? getReview(logId, 0) : undefined;
-  if (!r || getMember(r.username)?.suspended_at) return new Response("Not found", { status: 404 });
+  const r = Number.isInteger(logId) ? await getReview(logId, 0) : undefined;
+  if (!r || (await getMember(r.username))?.suspended_at) return new Response("Not found", { status: 404 });
 
   const [cover, serif, sans, sansBold] = await Promise.all([
     coverDataUrl(r.album_id),

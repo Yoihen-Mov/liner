@@ -34,24 +34,31 @@ async function Stats({ params, searchParams }: { params: Params; searchParams: S
   const { username } = await params;
   const { year: requested } = await searchParams;
   const me = await currentUser();
-  const member = getMember(username);
+  const member = await getMember(username);
   if (!member) notFound();
-  const access = profileAccess(member, me);
+  const access = await profileAccess(member, me);
   if (access !== "ok") return <GatedProfile member={member} access={access} />;
 
-  const years = statYears(member.id);
+  const years = await statYears(member.id);
   const year = requested === "all" ? null : requested && years.includes(Number(requested)) ? Number(requested) : (years[0] ?? null);
   const s = { userId: member.id, year };
-  const ids = loggedAlbumIds(s);
-  backfillGenres(ids);
-  const pending = genresPending(ids);
+  const ids = await loggedAlbumIds(s);
+  void backfillGenres(ids);
 
-  const t = totals(s);
+  const [pending, t, genres, gen, most, perPeriod, favourites, spread, artists, byDecade] = await Promise.all([
+    genresPending(ids),
+    totals(s),
+    topGenres(s),
+    generosity(s),
+    mostLogged(s),
+    activity(s),
+    topRated(s, 6),
+    ratingSpread(s),
+    topArtists(s),
+    decades(s),
+  ]);
   const isMe = me?.id === member.id;
   const first = member.display_name.split(" ")[0];
-  const genres = topGenres(s);
-  const gen = generosity(s);
-  const most = mostLogged(s);
   const period = year ? `in ${year}` : "all time";
 
   return (
@@ -97,11 +104,11 @@ async function Stats({ params, searchParams }: { params: Params; searchParams: S
           <div className="two-col">
             <div className="stack">
               <Section title={year ? `Logs per month, ${year}` : "Logs per year"}>
-                <ColumnChart data={activity(s)} label={year ? `Logs per month in ${year}` : "Logs per year"} unit="log" />
+                <ColumnChart data={perPeriod} label={year ? `Logs per month in ${year}` : "Logs per year"} unit="log" />
               </Section>
               <Section title={`Favourites ${period}`}>
                 <AlbumGrid>
-                  {topRated(s, 6).map((a) => (
+                  {favourites.map((a) => (
                     <AlbumTile key={a.id} album={a} rating={a.rating} />
                   ))}
                 </AlbumGrid>
@@ -119,7 +126,7 @@ async function Stats({ params, searchParams }: { params: Params; searchParams: S
 
             <aside className="stack" style={{ gap: 40 }}>
               <Section title="Ratings">
-                <Histogram data={ratingSpread(s)} />
+                <Histogram data={spread} />
                 {gen ? (
                   <p className="soft small" style={{ margin: "12px 0 0" }}>
                     {Math.abs(gen.diff) < 0.1
@@ -131,7 +138,7 @@ async function Stats({ params, searchParams }: { params: Params; searchParams: S
               <Section title="Top artists">
                 <BarList
                   label={`Top artists ${period}, by logs`}
-                  rows={topArtists(s).map((a) => ({ key: a.id, name: a.name, n: a.n, href: `/artist/${a.id}` }))}
+                  rows={artists.map((a) => ({ key: a.id, name: a.name, n: a.n, href: `/artist/${a.id}` }))}
                 />
               </Section>
               <Section title="Genres">
@@ -145,7 +152,7 @@ async function Stats({ params, searchParams }: { params: Params; searchParams: S
                 ) : null}
               </Section>
               <Section title="Decades">
-                <BarList label={`Albums ${period} by release decade`} rows={decades(s).map((d) => ({ key: String(d.decade), name: `${d.decade}s`, n: d.n }))} />
+                <BarList label={`Albums ${period} by release decade`} rows={byDecade.map((d) => ({ key: String(d.decade), name: `${d.decade}s`, n: d.n }))} />
               </Section>
             </aside>
           </div>

@@ -13,5 +13,5 @@ export async function GET(req: NextRequest) {
       return Response.json({ catalog: [], error: "unavailable" });
     }
   }
-  return Response.json(searchLocal(q));
+  return Response.json(await searchLocal(q));
 }

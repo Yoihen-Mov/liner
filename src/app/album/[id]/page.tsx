@@ -34,17 +34,21 @@ async function AlbumContent({ params }: { params: Promise<{ id: string }> }) {
     found = await ensureAlbum(id);
   } catch {
     // MusicBrainz is unreachable: fall back to whatever we already have
-    found = !!getAlbum(id);
+    found = !!(await getAlbum(id));
   }
-  const album = found ? getAlbum(id) : undefined;
+  const album = found ? await getAlbum(id) : undefined;
   if (!album) notFound();
 
-  const tracks = getTracks(id);
-  const stats = albumStats(id);
-  const mine = me ? myAlbumState(id, me.id) : null;
-  const friends = me ? friendsRatings(id, me.id) : [];
-  const circle = me ? friendsAverage(id, me.id) : null;
-  const tstats = trackStats(id, me?.id ?? 0);
+  const [tracks, stats, mine, friends, circle, tstats, reviews, lists] = await Promise.all([
+    getTracks(id),
+    albumStats(id),
+    me ? myAlbumState(id, me.id) : null,
+    me ? friendsRatings(id, me.id) : [],
+    me ? friendsAverage(id, me.id) : null,
+    trackStats(id, me?.id ?? 0),
+    albumReviews(id, me?.id ?? 0),
+    me ? myListsFor(me.id, id) : [],
+  ]);
   const trackMap = new Map(tstats.map((s) => [`${s.disc}-${s.position}`, s]));
   // Standout tracks: the three best-rated with at least two ratings and four stars or more
   const standouts = new Set(
@@ -58,8 +62,6 @@ async function AlbumContent({ params }: { params: Promise<{ id: string }> }) {
     const s = trackMap.get(key);
     return s ? `★ ${s.avg.toFixed(1)}${s.mine ? ` · you ${starText(s.mine)}` : ""}` : "";
   };
-  const reviews = albumReviews(id, me?.id ?? 0);
-  const lists = me ? myListsFor(me.id, id) : [];
   const totalMs = tracks.reduce((s, t) => s + (t.length_ms ?? 0), 0);
   const discs = [...new Set(tracks.map((t) => t.disc))];
   const multiDisc = discs.length > 1;

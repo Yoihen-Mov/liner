@@ -23,8 +23,8 @@ export default function ModerationPage() {
 async function Moderation() {
   const me = await currentUser();
   if (!me || me.role !== "moderator") notFound();
-  const queue = reportQueue();
-  const resolved = resolvedReports(15);
+  const [queue, resolved] = await Promise.all([reportQueue(), resolvedReports(15)]);
+  const resolvedTargets = await Promise.all(resolved.map((r) => reportTarget(r.target_type, r.target_id)));
   const overdue = queue.filter((q) => q.hours_open >= RESPONSE_HOURS).length;
 
   return (
@@ -100,8 +100,8 @@ async function Moderation() {
       {resolved.length ? (
         <Section title="Recently resolved">
           <div className="divided">
-            {resolved.map((r) => {
-              const t = reportTarget(r.target_type, r.target_id);
+            {resolved.map((r, i) => {
+              const t = resolvedTargets[i];
               return (
                 <div key={`${r.target_type}-${r.target_id}-${r.resolved_at}`} className="row" style={{ padding: "12px 0", gap: 12, flexWrap: "wrap" }}>
                   <span className="chip">{TYPE_LABEL[r.target_type]}</span>

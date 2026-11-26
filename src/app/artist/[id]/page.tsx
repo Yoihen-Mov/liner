@@ -29,12 +29,12 @@ async function ArtistContent({ params }: { params: Promise<{ id: string }> }) {
   try {
     found = await ensureArtist(id);
   } catch {
-    found = !!getArtist(id);
+    found = !!(await getArtist(id));
   }
-  const artist = found ? getArtist(id) : undefined;
+  const artist = found ? await getArtist(id) : undefined;
   if (!artist) notFound();
 
-  const releases = artistAlbums(id);
+  const releases = await artistAlbums(id);
   const albums = releases.filter((r) => r.primary_type === "Album" && !r.secondary_types);
   const eps = releases.filter((r) => r.primary_type === "EP" && !r.secondary_types);
   const other = releases.filter((r) => r.secondary_types);

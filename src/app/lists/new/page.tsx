@@ -20,7 +20,7 @@ async function NewList({ searchParams }: { searchParams: Promise<{ album?: strin
   const { album } = await searchParams;
   const me = await currentUser();
   if (!me) redirect(`/signin?next=${encodeURIComponent(`/lists/new${album ? `?album=${album}` : ""}`)}`);
-  const first = album ? getAlbum(album) : undefined;
+  const first = album ? await getAlbum(album) : undefined;
   return (
     <div className="shell page" style={{ maxWidth: 640 }}>
       <div className="eyebrow">New list</div>

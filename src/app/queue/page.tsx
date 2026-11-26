@@ -30,7 +30,7 @@ async function Queue() {
       </div>
     );
   }
-  const items = queueFor(me.id);
+  const items = await queueFor(me.id);
   return (
     <div className="shell page stack">
       <header>

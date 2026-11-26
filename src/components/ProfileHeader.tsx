@@ -9,9 +9,9 @@ import type { User } from "@/lib/auth";
 export type ProfileAccess = "ok" | "suspended" | "blocked-by";
 
 /** Whether the viewer may see this member's profile pages at all. */
-export function profileAccess(member: Member, me: User | null): ProfileAccess {
+export async function profileAccess(member: Member, me: User | null): Promise<ProfileAccess> {
   if (member.suspended_at) return "suspended";
-  if (me && me.id !== member.id && relationship(me.id, member.id).blockedBy) return "blocked-by";
+  if (me && me.id !== member.id && (await relationship(me.id, member.id)).blockedBy) return "blocked-by";
   return "ok";
 }
 
@@ -30,10 +30,13 @@ export function GatedProfile({ member, access }: { member: Member; access: Profi
 }
 
 /** Header and tabs shared by a member's profile, diary and lists pages. */
-export function ProfileHeader({ member, me, tab }: { member: Member; me: User | null; tab: "profile" | "diary" | "lists" | "stats" }) {
-  const stats = memberStats(member.id);
+export async function ProfileHeader({ member, me, tab }: { member: Member; me: User | null; tab: "profile" | "diary" | "lists" | "stats" }) {
   const isMe = me?.id === member.id;
-  const rel = me && !isMe ? relationship(me.id, member.id) : null;
+  const [stats, rel, following] = await Promise.all([
+    memberStats(member.id),
+    me && !isMe ? relationship(me.id, member.id) : null,
+    me && !isMe ? isFollowing(me.id, member.id) : false,
+  ]);
   const tabLink = (key: typeof tab, href: string, label: string) => (
     <Link href={href} aria-current={tab === key ? "page" : undefined}>{label}</Link>
   );
@@ -63,7 +66,7 @@ export function ProfileHeader({ member, me, tab }: { member: Member; me: User | 
                 <UndoRelationship userId={member.id} kind="block" />
               </>
             ) : (
-              <FollowButton userId={member.id} following={me ? isFollowing(me.id, member.id) : false} signedIn={!!me} />
+              <FollowButton userId={member.id} following={following} signedIn={!!me} />
             )}
             {rel?.muted && !rel.blocked ? <span className="chip">Muted</span> : null}
             {rel ? (

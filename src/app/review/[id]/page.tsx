@@ -32,11 +32,14 @@ async function ReviewContent({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const me = await currentUser();
   const logId = Number(id);
-  const r = Number.isInteger(logId) ? getReview(logId, me?.id ?? 0) : undefined;
+  const r = Number.isInteger(logId) ? await getReview(logId, me?.id ?? 0) : undefined;
   if (!r) notFound();
   const isMine = me?.id === r.user_id;
-  const author = getMember(r.username)!;
-  const rel = me && !isMine ? relationship(me.id, r.user_id) : null;
+  const [author, rel, comments] = await Promise.all([
+    getMember(r.username).then((m) => m!),
+    me && !isMine ? relationship(me.id, r.user_id) : null,
+    getComments(logId, me?.id ?? 0),
+  ]);
 
   if (author.suspended_at || rel?.blockedBy || rel?.blocked) {
     return (
@@ -54,7 +57,6 @@ async function ReviewContent({ params }: { params: Promise<{ id: string }> }) {
     );
   }
 
-  const comments = getComments(logId, me?.id ?? 0);
 
   return (
     <div className="shell page" style={{ maxWidth: 820 }}>

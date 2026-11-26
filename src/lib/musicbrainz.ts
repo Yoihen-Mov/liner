@@ -1,5 +1,5 @@
 import "server-only";
-import { get, run, tx } from "./db";
+import { all, get, run, tx, type Param } from "./db";
 import { USER_AGENT } from "./site";
 
 /**
@@ -69,42 +69,61 @@ export type CatalogHit = {
 
 const creditText = (credits: Credit[] = []) => credits.map((c) => c.name + (c.joinphrase ?? "")).join("");
 
-function upsertArtist(a: { id: string; name: string; "sort-name"?: string; disambiguation?: string; type?: string | null; country?: string | null }) {
-  run(
-    `INSERT INTO artists (id, name, sort_name, disambiguation, type, country) VALUES (?, ?, ?, ?, ?, ?)
+type ArtistInput = { id: string; name: string; "sort-name"?: string; disambiguation?: string; type?: string | null; country?: string | null };
+
+/** Inserts many rows with one statement per 50, so a whole discography is a few round trips to the database. */
+async function insertRows<T>(rows: T[], sql: (values: string) => string, cols: number, args: (row: T) => Param[]) {
+  const placeholders = `(${Array(cols).fill("?").join(", ")})`;
+  for (let i = 0; i < rows.length; i += 50) {
+    const chunk = rows.slice(i, i + 50);
+    await run(sql(chunk.map(() => placeholders).join(", ")), ...chunk.flatMap(args));
+  }
+}
+
+async function upsertArtists(artists: ArtistInput[]) {
+  const unique = [...new Map(artists.map((a) => [a.id, a])).values()];
+  await insertRows(
+    unique,
+    (values) => `INSERT INTO artists (id, name, sort_name, disambiguation, type, country) VALUES ${values}
      ON CONFLICT(id) DO UPDATE SET name = excluded.name, sort_name = excluded.sort_name,
        disambiguation = excluded.disambiguation,
        type = CASE WHEN excluded.type <> '' THEN excluded.type ELSE artists.type END,
        country = CASE WHEN excluded.country <> '' THEN excluded.country ELSE artists.country END`,
-    a.id, a.name, a["sort-name"] ?? "", a.disambiguation ?? "", a.type ?? "", a.country ?? "",
+    6,
+    (a) => [a.id, a.name, a["sort-name"] ?? "", a.disambiguation ?? "", a.type ?? "", a.country ?? ""],
   );
 }
 
-function upsertAlbum(rg: ReleaseGroup) {
-  const credits = rg["artist-credit"] ?? [];
-  const lead = credits[0]?.artist;
-  if (lead) upsertArtist(lead);
-  run(
-    `INSERT INTO albums (id, title, artist_id, artist_credit, primary_type, secondary_types, first_release_date)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
+async function upsertAlbums(groups: ReleaseGroup[]) {
+  await upsertArtists(groups.flatMap((rg) => (rg["artist-credit"]?.[0]?.artist ? [rg["artist-credit"][0].artist] : [])));
+  await insertRows(
+    groups,
+    (values) => `INSERT INTO albums (id, title, artist_id, artist_credit, primary_type, secondary_types, first_release_date)
+     VALUES ${values}
      ON CONFLICT(id) DO UPDATE SET title = excluded.title, artist_id = excluded.artist_id,
        artist_credit = excluded.artist_credit, primary_type = excluded.primary_type,
        secondary_types = excluded.secondary_types, first_release_date = excluded.first_release_date`,
-    rg.id, rg.title, lead?.id ?? null, creditText(credits) || "Unknown artist",
-    rg["primary-type"] ?? "", (rg["secondary-types"] ?? []).join(", "), rg["first-release-date"] ?? "",
+    7,
+    (rg) => {
+      const credits = rg["artist-credit"] ?? [];
+      return [
+        rg.id, rg.title, credits[0]?.artist?.id ?? null, creditText(credits) || "Unknown artist",
+        rg["primary-type"] ?? "", (rg["secondary-types"] ?? []).join(", "), rg["first-release-date"] ?? "",
+      ];
+    },
   );
 }
 
 /** Make sure an album and its tracklist are in the local catalog. Returns false if MusicBrainz doesn't know it. */
 export async function ensureAlbum(id: string): Promise<boolean> {
   if (!isMbid(id)) return false;
-  const row = get<{ tracks_fetched_at: string | null }>("SELECT tracks_fetched_at FROM albums WHERE id = ?", id);
+  const row = await get<{ tracks_fetched_at: string | null }>("SELECT tracks_fetched_at FROM albums WHERE id = ?", id);
   if (row?.tracks_fetched_at) return true;
 
   const rg = await mb<ReleaseGroup>(`/release-group/${id}?inc=artist-credits+releases+genres`);
   if (!rg) return false;
-  upsertAlbum(rg);
-  if (rg.genres?.length) saveGenres(id, rg.genres);
+  await upsertAlbums([rg]);
+  if (rg.genres?.length) await saveGenres(id, rg.genres);
 
   // Use the earliest official release for the tracklist
   const releases = (rg.releases ?? [])
@@ -113,17 +132,16 @@ export async function ensureAlbum(id: string): Promise<boolean> {
   const pick = releases[0] ?? rg.releases?.[0];
   const release = pick ? await mb<Release>(`/release/${pick.id}?inc=recordings`) : null;
 
-  tx(() => {
-    run("DELETE FROM tracks WHERE album_id = ?", id);
-    for (const medium of release?.media ?? []) {
-      for (const t of medium.tracks ?? []) {
-        run(
-          "INSERT OR REPLACE INTO tracks (album_id, disc, position, title, length_ms) VALUES (?, ?, ?, ?, ?)",
-          id, medium.position, t.position, t.title, t.length ?? null,
-        );
-      }
-    }
-    run("UPDATE albums SET tracks_fetched_at = datetime('now') WHERE id = ?", id);
+  await tx(async () => {
+    await run("DELETE FROM tracks WHERE album_id = ?", id);
+    const tracks = (release?.media ?? []).flatMap((medium) => (medium.tracks ?? []).map((t) => ({ disc: medium.position, ...t })));
+    await insertRows(
+      tracks,
+      (values) => `INSERT OR REPLACE INTO tracks (album_id, disc, position, title, length_ms) VALUES ${values}`,
+      5,
+      (t) => [id, t.disc, t.position, t.title, t.length ?? null],
+    );
+    await run("UPDATE albums SET tracks_fetched_at = datetime('now') WHERE id = ?", id);
   });
   return true;
 }
@@ -131,19 +149,19 @@ export async function ensureAlbum(id: string): Promise<boolean> {
 /** Make sure an artist and their albums and EPs are in the local catalog. */
 export async function ensureArtist(id: string): Promise<boolean> {
   if (!isMbid(id)) return false;
-  const row = get<{ discog_fetched_at: string | null }>("SELECT discog_fetched_at FROM artists WHERE id = ?", id);
+  const row = await get<{ discog_fetched_at: string | null }>("SELECT discog_fetched_at FROM artists WHERE id = ?", id);
   if (row?.discog_fetched_at) return true;
 
   const artist = await mb<Artist>(`/artist/${id}`);
   if (!artist) return false;
-  upsertArtist(artist);
+  await upsertArtists([artist]);
 
   const browse = await mb<{ "release-groups": ReleaseGroup[] }>(
     `/release-group?artist=${id}&type=album|ep&inc=artist-credits&limit=100`,
   );
-  tx(() => {
-    for (const rg of browse?.["release-groups"] ?? []) upsertAlbum(rg);
-    run("UPDATE artists SET discog_fetched_at = datetime('now') WHERE id = ?", id);
+  await tx(async () => {
+    await upsertAlbums(browse?.["release-groups"] ?? []);
+    await run("UPDATE artists SET discog_fetched_at = datetime('now') WHERE id = ?", id);
   });
   return true;
 }
@@ -159,10 +177,10 @@ const recentGroups = new Map<string, ReleaseGroup>();
  */
 export async function ensureAlbumQuick(id: string): Promise<boolean> {
   if (!isMbid(id)) return false;
-  if (get("SELECT 1 AS x FROM albums WHERE id = ?", id)) return true;
+  if (await get("SELECT 1 AS x FROM albums WHERE id = ?", id)) return true;
   const rg = recentGroups.get(id);
   if (rg) {
-    upsertAlbum(rg);
+    await upsertAlbums([rg]);
     return true;
   }
   return ensureAlbum(id);
@@ -224,19 +242,19 @@ export async function matchReleaseGroup(artist: string, album: string): Promise<
   );
   const best = (data?.["release-groups"] ?? []).find((rg) => (rg.score ?? 0) >= 80);
   if (!best) return null;
-  upsertAlbum(best);
+  await upsertAlbums([best]);
   return best.id;
 }
 
 /* ---------- Genres ---------- */
 
 /** Keeps an album's three most-voted MusicBrainz genres. */
-function saveGenres(albumId: string, genres: { name: string; count: number }[]) {
+async function saveGenres(albumId: string, genres: { name: string; count: number }[]) {
   const top = [...genres].filter((g) => g.count > 0).sort((a, b) => b.count - a.count).slice(0, 3);
-  tx(() => {
-    run("DELETE FROM album_genres WHERE album_id = ?", albumId);
-    for (const g of top) run("INSERT OR IGNORE INTO album_genres (album_id, genre, votes) VALUES (?, ?, ?)", albumId, g.name, g.count);
-    run("UPDATE albums SET genres_fetched_at = datetime('now') WHERE id = ?", albumId);
+  await tx(async () => {
+    await run("DELETE FROM album_genres WHERE album_id = ?", albumId);
+    for (const g of top) await run("INSERT OR IGNORE INTO album_genres (album_id, genre, votes) VALUES (?, ?, ?)", albumId, g.name, g.count);
+    await run("UPDATE albums SET genres_fetched_at = datetime('now') WHERE id = ?", albumId);
   });
 }
 
@@ -251,11 +269,17 @@ let genreWorker: Promise<void> | null = null;
  * Fetches genres in the background for albums that don't have them yet. An album with no
  * genres of its own on MusicBrainz borrows its lead artist's. Safe to call on every page view.
  */
-export function backfillGenres(albumIds: string[]) {
-  for (const id of albumIds) {
-    if (!isMbid(id)) continue;
-    const row = get<{ genres_fetched_at: string | null }>("SELECT genres_fetched_at FROM albums WHERE id = ?", id);
-    if (row && !row.genres_fetched_at) genreQueue.add(id);
+export async function backfillGenres(albumIds: string[]) {
+  const ids = albumIds.filter(isMbid);
+  if (!ids.length) return;
+  try {
+    const missing = await all<{ id: string }>(
+      `SELECT id FROM albums WHERE genres_fetched_at IS NULL AND id IN (${ids.map(() => "?").join(", ")})`,
+      ...ids,
+    );
+    for (const r of missing) genreQueue.add(r.id);
+  } catch {
+    return; // the database is unreachable; the next page view will try again
   }
   if (genreWorker || !genreQueue.size) return;
   genreWorker = (async () => {
@@ -269,7 +293,7 @@ export function backfillGenres(albumIds: string[]) {
           if (!genres.length && artistId) {
             genres = (await mb<{ genres?: { name: string; count: number }[] }>(`/artist/${artistId}?inc=genres`))?.genres ?? [];
           }
-          saveGenres(id, genres);
+          await saveGenres(id, genres);
         } catch {
           // Leave it for the next page view
         }
@@ -281,6 +305,11 @@ export function backfillGenres(albumIds: string[]) {
 }
 
 /** How many of these albums are still waiting for genres. */
-export function genresPending(albumIds: string[]) {
-  return albumIds.filter((id) => !get<{ g: string | null }>("SELECT genres_fetched_at AS g FROM albums WHERE id = ?", id)?.g).length;
+export async function genresPending(albumIds: string[]) {
+  if (!albumIds.length) return 0;
+  const done = await all<{ id: string }>(
+    `SELECT id FROM albums WHERE genres_fetched_at IS NOT NULL AND id IN (${albumIds.map(() => "?").join(", ")})`,
+    ...albumIds,
+  );
+  return albumIds.length - done.length;
 }

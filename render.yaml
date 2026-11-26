@@ -1,23 +1,21 @@
-# Render Blueprint for Liner: one Node web service with a persistent disk for the SQLite database.
-# In the Render Dashboard: New > Blueprint, pick this repository, then Apply.
+# Render Blueprint for Liner on the free tier: one Node web service, with the data in a free Turso database.
+# In the Render Dashboard: New > Blueprint, pick this repository, paste the two Turso values, then Apply.
 services:
   - type: web
     name: liner
     runtime: node
-    # The $7/month instance (0.5 CPU, 512 MB). Persistent disks need a paid instance.
-    plan: 0.5c-512mb
+    # Free: 0.1 CPU and 512 MB. It sleeps after 15 minutes without visitors and takes about a minute to wake.
+    # The free filesystem is wiped on every restart, which is why the database lives in Turso.
+    plan: free
     buildCommand: npm ci && npm run build
     startCommand: npm run start
     healthCheckPath: /api/health
-    # Only files under the mount path survive deploys and restarts. Render snapshots it daily and keeps 7 days.
-    # The disk isn't available during the build, so the build must never open the database.
-    disk:
-      name: liner-data
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
-      - key: LINER_DB
-        value: /var/data/liner.db
+      # From the Turso dashboard: the database's URL (libsql://…) and a token created for it
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false
       # Optional, added in the Dashboard under Environment when needed:
       #   SITE_URL             your custom domain, e.g. https://liner.fm (defaults to the onrender.com URL)
       #   MUSICBRAINZ_CONTACT  an email or URL MusicBrainz can reach you at (defaults to SITE_URL)

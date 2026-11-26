@@ -20,7 +20,7 @@ export default function ImportPage() {
   );
 }
 
-function Progress({ job }: { job: ImportRow }) {
+async function Progress({ job }: { job: ImportRow }) {
   const pct = job.total ? Math.round((job.processed / job.total) * 100) : 0;
   const status =
     job.status === "done"
@@ -28,7 +28,7 @@ function Progress({ job }: { job: ImportRow }) {
       : job.status === "failed"
         ? `Stopped: ${job.error ?? "something went wrong"}`
         : `Matching albums… ${job.processed} of ${job.total}`;
-  const missed = job.status === "done" && job.matched < job.total ? unmatchedItems(job.id) : [];
+  const missed = job.status === "done" && job.matched < job.total ? await unmatchedItems(job.id) : [];
   return (
     <div style={{ padding: "16px 0" }}>
       <div className="spread small">
@@ -51,8 +51,8 @@ function Progress({ job }: { job: ImportRow }) {
 async function Import() {
   const me = await currentUser();
   if (!me) redirect("/signin?next=/import");
-  resumeImports(me.id);
-  const jobs = importsFor(me.id);
+  void resumeImports(me.id).catch(() => undefined);
+  const jobs = await importsFor(me.id);
   const active = jobs.some((j) => j.status === "queued" || j.status === "running");
 
   return (

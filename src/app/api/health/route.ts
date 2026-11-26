@@ -5,7 +5,7 @@ import { get } from "@/lib/db";
 export async function GET() {
   await connection();
   try {
-    const { albums } = get<{ albums: number }>("SELECT count(*) AS albums FROM albums") ?? { albums: 0 };
+    const { albums } = await get<{ albums: number }>("SELECT count(*) AS albums FROM albums") ?? { albums: 0 };
     return Response.json({ ok: true, albums, commit: process.env.RENDER_GIT_COMMIT?.slice(0, 7) ?? null }, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
     console.error("Health check failed", e);

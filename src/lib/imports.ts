@@ -1,5 +1,5 @@
 import "server-only";
-import { all, get, run, tx } from "./db";
+import { all, exists, get, run, tx, type Param } from "./db";
 import { matchReleaseGroup } from "./musicbrainz";
 import { USER_AGENT } from "./site";
 
@@ -21,20 +21,22 @@ declare global {
 }
 const running = (globalThis.__linerImportsRunning ??= new Set<number>());
 
-export function hasActiveImport(userId: number): boolean {
-  return !!get("SELECT 1 AS x FROM imports WHERE user_id = ? AND status IN ('queued', 'running')", userId);
-}
+export const hasActiveImport = (userId: number) =>
+  exists("SELECT 1 AS x FROM imports WHERE user_id = ? AND status IN ('queued', 'running')", userId);
 
-export function createImport(userId: number, source: ImportSource, items: ImportItemInput[]): number {
-  return tx(() => {
-    const id = Number(run("INSERT INTO imports (user_id, source) VALUES (?, ?)", userId, source).lastInsertRowid);
-    for (const it of items.slice(0, MAX_IMPORT_ITEMS)) {
-      run(
-        "INSERT OR IGNORE INTO import_items (import_id, artist, album, listened_on, rating) VALUES (?, ?, ?, ?, ?)",
-        id, it.artist, it.album, it.listenedOn, it.rating ?? null,
+export function createImport(userId: number, source: ImportSource, items: ImportItemInput[]): Promise<number> {
+  return tx(async () => {
+    const id = (await run("INSERT INTO imports (user_id, source) VALUES (?, ?)", userId, source)).lastInsertRowid;
+    // 100 rows per statement keeps a 300-album import to a handful of round trips to the database
+    const rows = items.slice(0, MAX_IMPORT_ITEMS);
+    for (let i = 0; i < rows.length; i += 100) {
+      const chunk = rows.slice(i, i + 100);
+      await run(
+        `INSERT OR IGNORE INTO import_items (import_id, artist, album, listened_on, rating) VALUES ${chunk.map(() => "(?, ?, ?, ?, ?)").join(", ")}`,
+        ...chunk.flatMap((it): Param[] => [id, it.artist, it.album, it.listenedOn, it.rating ?? null]),
       );
     }
-    run("UPDATE imports SET total = (SELECT COUNT(*) FROM import_items WHERE import_id = ?) WHERE id = ?", id, id);
+    await run("UPDATE imports SET total = (SELECT COUNT(*) FROM import_items WHERE import_id = ?) WHERE id = ?", id, id);
     return id;
   });
 }
@@ -43,11 +45,11 @@ export async function runImport(id: number): Promise<void> {
   if (running.has(id)) return;
   running.add(id);
   try {
-    const job = get<{ user_id: number }>("SELECT user_id FROM imports WHERE id = ?", id);
+    const job = await get<{ user_id: number }>("SELECT user_id FROM imports WHERE id = ?", id);
     if (!job) return;
-    run("UPDATE imports SET status = 'running' WHERE id = ?", id);
+    await run("UPDATE imports SET status = 'running' WHERE id = ?", id);
     for (;;) {
-      const item = get<{ artist: string; album: string; listened_on: string; rating: number | null }>(
+      const item = await get<{ artist: string; album: string; listened_on: string; rating: number | null }>(
         "SELECT artist, album, listened_on, rating FROM import_items WHERE import_id = ? AND status = 'pending' LIMIT 1",
         id,
       );
@@ -58,44 +60,44 @@ export async function runImport(id: number): Promise<void> {
       } catch {
         albumId = null; // catalog trouble for this one album: count it as unmatched and carry on
       }
-      tx(() => {
+      await tx(async () => {
         if (albumId) {
-          const exists = get(
+          const exists = await get(
             "SELECT 1 AS x FROM logs WHERE user_id = ? AND album_id = ? AND listened_on = ?",
             job.user_id, albumId, item.listened_on,
           );
           if (!exists) {
-            run(
+            await run(
               "INSERT INTO logs (user_id, album_id, listened_on, rating, imported) VALUES (?, ?, ?, ?, 1)",
               job.user_id, albumId, item.listened_on, item.rating,
             );
           }
           // An imported rating never overrides an opinion the member already gave on Liner
           if (item.rating) {
-            run(
+            await run(
               "INSERT INTO ratings (user_id, album_id, rating, liked) VALUES (?, ?, ?, 0) ON CONFLICT(user_id, album_id) DO NOTHING",
               job.user_id, albumId, item.rating,
             );
           }
         }
-        run(
+        await run(
           "UPDATE import_items SET status = ?, album_id = ? WHERE import_id = ? AND artist = ? AND album = ?",
           albumId ? "matched" : "unmatched", albumId, id, item.artist, item.album,
         );
-        run("UPDATE imports SET processed = processed + 1, matched = matched + ? WHERE id = ?", albumId ? 1 : 0, id);
+        await run("UPDATE imports SET processed = processed + 1, matched = matched + ? WHERE id = ?", albumId ? 1 : 0, id);
       });
     }
-    run("UPDATE imports SET status = 'done', finished_at = datetime('now') WHERE id = ?", id);
+    await run("UPDATE imports SET status = 'done', finished_at = datetime('now') WHERE id = ?", id);
   } catch (e) {
-    run("UPDATE imports SET status = 'failed', error = ?, finished_at = datetime('now') WHERE id = ?", String(e).slice(0, 300), id);
+    await run("UPDATE imports SET status = 'failed', error = ?, finished_at = datetime('now') WHERE id = ?", String(e).slice(0, 300), id);
   } finally {
     running.delete(id);
   }
 }
 
 /** Picks up imports that stopped when the server restarted. */
-export function resumeImports(userId: number) {
-  for (const r of all<{ id: number }>("SELECT id FROM imports WHERE user_id = ? AND status IN ('queued', 'running')", userId)) {
+export async function resumeImports(userId: number) {
+  for (const r of await all<{ id: number }>("SELECT id FROM imports WHERE user_id = ? AND status IN ('queued', 'running')", userId)) {
     if (!running.has(r.id)) void runImport(r.id);
   }
 }

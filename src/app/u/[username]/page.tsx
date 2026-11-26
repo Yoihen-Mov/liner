@@ -26,19 +26,22 @@ export default function ProfilePage({ params }: { params: Promise<{ username: st
 async function Profile({ params }: { params: Promise<{ username: string }> }) {
   const { username } = await params;
   const me = await currentUser();
-  const member = getMember(username);
+  const member = await getMember(username);
   if (!member) notFound();
-  const access = profileAccess(member, me);
+  const access = await profileAccess(member, me);
   if (access !== "ok") return <GatedProfile member={member} access={access} />;
   const isMe = me?.id === member.id;
 
-  const top = favorites(member.id);
-  const recent = memberLogs(member.id, me?.id ?? 0, 8);
-  const reviews = memberReviews(member.id, me?.id ?? 0, 4);
-  const spread = ratingSpread(member.id);
-  const lists = memberLists(member.id, me?.id ?? 0).slice(0, 3);
+  const [top, recent, reviews, spread, allLists, match] = await Promise.all([
+    favorites(member.id),
+    memberLogs(member.id, me?.id ?? 0, 8),
+    memberReviews(member.id, me?.id ?? 0, 4),
+    ratingSpread(member.id),
+    memberLists(member.id, me?.id ?? 0),
+    me && !isMe ? tasteMatch(me.id, member.id) : null,
+  ]);
+  const lists = allLists.slice(0, 3);
   const slots = [1, 2, 3, 4, 5].map((p) => top.find((t) => t.position === p));
-  const match = me && !isMe ? tasteMatch(me.id, member.id) : null;
 
   return (
     <div className="shell page stack">

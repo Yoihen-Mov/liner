@@ -17,11 +17,13 @@ export default function DiscoverPage() {
 
 async function Discover() {
   const me = await currentUser();
-  const popular = popularAlbums(12);
-  const top = highestRated(12);
-  const fresh = newReleases(12);
-  const reviews = recentReviews(me?.id ?? 0, 6);
-  const lists = recentLists(me?.id ?? 0, 4);
+  const [popular, top, fresh, reviews, lists] = await Promise.all([
+    popularAlbums(12),
+    highestRated(12),
+    newReleases(12),
+    recentReviews(me?.id ?? 0, 6),
+    recentLists(me?.id ?? 0, 4),
+  ]);
   return (
     <div className="shell page stack">
       <header>

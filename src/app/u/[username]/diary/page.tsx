@@ -27,11 +27,11 @@ export default function DiaryPage({ params }: { params: Promise<{ username: stri
 async function Diary({ params }: { params: Promise<{ username: string }> }) {
   const { username } = await params;
   const me = await currentUser();
-  const member = getMember(username);
+  const member = await getMember(username);
   if (!member) notFound();
-  const access = profileAccess(member, me);
+  const access = await profileAccess(member, me);
   if (access !== "ok") return <GatedProfile member={member} access={access} />;
-  const logs = memberLogs(member.id, me?.id ?? 0);
+  const logs = await memberLogs(member.id, me?.id ?? 0);
 
   const months = new Map<string, Activity[]>();
   for (const l of logs) {

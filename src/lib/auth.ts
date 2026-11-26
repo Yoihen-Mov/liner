@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { connection } from "next/server";
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
@@ -32,7 +33,7 @@ export function verifyPassword(password: string, stored: string): boolean {
 export async function createSession(userId: number) {
   const id = randomBytes(32).toString("base64url");
   const expires = new Date(Date.now() + SESSION_DAYS * 864e5);
-  run("INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)", id, userId, expires.toISOString());
+  await run("INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)", id, userId, expires.toISOString());
   const jar = await cookies();
   jar.set(SESSION_COOKIE, id, {
     httpOnly: true,
@@ -46,20 +47,21 @@ export async function createSession(userId: number) {
 export async function destroySession() {
   const jar = await cookies();
   const id = jar.get(SESSION_COOKIE)?.value;
-  if (id) run("DELETE FROM sessions WHERE id = ?", id);
+  if (id) await run("DELETE FROM sessions WHERE id = ?", id);
   jar.delete(SESSION_COOKIE);
 }
 
 /**
  * The signed-in member, or null. Every page calls this first, so it also marks the point where
  * rendering waits for a real request: pages after it read live data and the clock (relative times).
+ * Cached per request, so the layout, tab bar and page share one database lookup.
  */
-export async function currentUser(): Promise<User | null> {
+export const currentUser = cache(async function currentUser(): Promise<User | null> {
   await connection();
   const jar = await cookies();
   const id = jar.get(SESSION_COOKIE)?.value;
   if (!id) return null;
-  const user = get<User>(
+  const user = await get<User>(
     `SELECT u.id, u.username, u.display_name, u.bio, u.role
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.id = ? AND s.expires_at > ? AND u.suspended_at IS NULL`,
@@ -67,7 +69,7 @@ export async function currentUser(): Promise<User | null> {
     new Date().toISOString(),
   );
   return user ?? null;
-}
+});
 
 export async function requireUser(): Promise<User> {
   const user = await currentUser();

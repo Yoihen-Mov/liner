@@ -21,8 +21,7 @@ export default function SettingsPage() {
 async function Settings() {
   const me = await currentUser();
   if (!me) redirect("/signin?next=/settings");
-  const blocked = blockedMembers(me.id);
-  const muted = mutedMembers(me.id);
+  const [blocked, muted] = await Promise.all([blockedMembers(me.id), mutedMembers(me.id)]);
 
   const people = (list: Member[], kind: "block" | "mute", empty: string) =>
     list.length ? (

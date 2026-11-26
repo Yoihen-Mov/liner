@@ -9,19 +9,19 @@ import { hashHue } from "@/lib/format";
 export async function GET(_req: Request, { params }: { params: Promise<{ username: string; year: string }> }) {
   await connection();
   const { username, year: y } = await params;
-  const member = getMember(username);
+  const member = await getMember(username);
   const year = Number(y);
   if (!member || member.suspended_at || !/^\d{4}$/.test(y)) return new Response("Not found", { status: 404 });
   const s = { userId: member.id, year };
-  const t = totals(s);
+  const t = await totals(s);
   if (!t.logs) return new Response("Not found", { status: 404 });
 
-  const releasedFav = topRated(s, 1, true)[0];
-  const top = topRated(s, 4);
+  const [released, top, artists, genres] = await Promise.all([topRated(s, 1, true), topRated(s, 4), topArtists(s, 1), topGenres(s, 1)]);
+  const releasedFav = released[0];
   const aoty = releasedFav ?? top[0];
   const rest = top.filter((a) => a.id !== aoty?.id).slice(0, 3);
-  const artist = topArtists(s, 1)[0];
-  const genre = topGenres(s, 1).rows[0];
+  const artist = artists[0];
+  const genre = genres.rows[0];
 
   const [cover, serif, sans, sansBold] = await Promise.all([
     aoty ? coverDataUrl(aoty.id) : Promise.resolve(null),

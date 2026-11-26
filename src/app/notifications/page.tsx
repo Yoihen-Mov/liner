@@ -34,7 +34,7 @@ function describe(n: Notification) {
 async function Notifications() {
   const me = await currentUser();
   if (!me) redirect("/signin?next=/notifications");
-  const items = notificationsFor(me.id);
+  const items = await notificationsFor(me.id);
   const hasUnread = items.some((n) => !n.read_at);
 
   return (

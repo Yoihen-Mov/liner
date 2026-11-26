@@ -24,11 +24,11 @@ export default function MemberListsPage({ params }: { params: Promise<{ username
 async function MemberLists({ params }: { params: Promise<{ username: string }> }) {
   const { username } = await params;
   const me = await currentUser();
-  const member = getMember(username);
+  const member = await getMember(username);
   if (!member) notFound();
-  const access = profileAccess(member, me);
+  const access = await profileAccess(member, me);
   if (access !== "ok") return <GatedProfile member={member} access={access} />;
-  const lists = memberLists(member.id, me?.id ?? 0);
+  const lists = await memberLists(member.id, me?.id ?? 0);
   const isMe = me?.id === member.id;
   return (
     <div className="shell page stack">
