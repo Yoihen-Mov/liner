@@ -1,0 +1,82 @@
+import "server-only";
+import { cookies } from "next/headers";
+import { connection } from "next/server";
+import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { get, run } from "./db";
+
+export const SESSION_COOKIE = "liner_session";
+const SESSION_DAYS = 30;
+
+export type User = {
+  id: number;
+  username: string;
+  display_name: string;
+  bio: string;
+  role: "member" | "moderator";
+};
+
+export function hashPassword(password: string): string {
+  const salt = randomBytes(16).toString("hex");
+  const hash = scryptSync(password, salt, 64).toString("hex");
+  return `${salt}:${hash}`;
+}
+
+export function verifyPassword(password: string, stored: string): boolean {
+  const [salt, hash] = stored.split(":");
+  if (!salt || !hash) return false;
+  const a = Buffer.from(hash, "hex");
+  const b = scryptSync(password, salt, 64);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export async function createSession(userId: number) {
+  const id = randomBytes(32).toString("base64url");
+  const expires = new Date(Date.now() + SESSION_DAYS * 864e5);
+  run("INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)", id, userId, expires.toISOString());
+  const jar = await cookies();
+  jar.set(SESSION_COOKIE, id, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    expires,
+  });
+}
+
+export async function destroySession() {
+  const jar = await cookies();
+  const id = jar.get(SESSION_COOKIE)?.value;
+  if (id) run("DELETE FROM sessions WHERE id = ?", id);
+  jar.delete(SESSION_COOKIE);
+}
+
+/**
+ * The signed-in member, or null. Every page calls this first, so it also marks the point where
+ * rendering waits for a real request: pages after it read live data and the clock (relative times).
+ */
+export async function currentUser(): Promise<User | null> {
+  await connection();
+  const jar = await cookies();
+  const id = jar.get(SESSION_COOKIE)?.value;
+  if (!id) return null;
+  const user = get<User>(
+    `SELECT u.id, u.username, u.display_name, u.bio, u.role
+       FROM sessions s JOIN users u ON u.id = s.user_id
+      WHERE s.id = ? AND s.expires_at > ? AND u.suspended_at IS NULL`,
+    id,
+    new Date().toISOString(),
+  );
+  return user ?? null;
+}
+
+export async function requireUser(): Promise<User> {
+  const user = await currentUser();
+  if (!user) throw new Error("Sign in to do that.");
+  return user;
+}
+
+export async function requireModerator(): Promise<User> {
+  const user = await requireUser();
+  if (user.role !== "moderator") throw new Error("Moderators only.");
+  return user;
+}

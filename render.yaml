@@ -1,0 +1,24 @@
+# Render Blueprint for Liner: one Node web service with a persistent disk for the SQLite database.
+# In the Render Dashboard: New > Blueprint, pick this repository, then Apply.
+services:
+  - type: web
+    name: liner
+    runtime: node
+    # The $7/month instance (0.5 CPU, 512 MB). Persistent disks need a paid instance.
+    plan: 0.5c-512mb
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start
+    healthCheckPath: /api/health
+    # Only files under the mount path survive deploys and restarts. Render snapshots it daily and keeps 7 days.
+    # The disk isn't available during the build, so the build must never open the database.
+    disk:
+      name: liner-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: LINER_DB
+        value: /var/data/liner.db
+      # Optional, added in the Dashboard under Environment when needed:
+      #   SITE_URL             your custom domain, e.g. https://liner.fm (defaults to the onrender.com URL)
+      #   MUSICBRAINZ_CONTACT  an email or URL MusicBrainz can reach you at (defaults to SITE_URL)
+      #   LASTFM_API_KEY       turns on Last.fm history import

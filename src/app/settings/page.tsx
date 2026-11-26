@@ -1,0 +1,68 @@
+import { Suspense } from "react";
+import Link from "next/link";
+import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import { currentUser } from "@/lib/auth";
+import { blockedMembers, mutedMembers, type Member } from "@/lib/queries";
+import { Avatar } from "@/components/Avatar";
+import { PageSkeleton, Section } from "@/components/Blocks";
+import { UndoRelationship } from "@/components/Safety";
+
+export const metadata: Metadata = { title: "Settings" };
+
+export default function SettingsPage() {
+  return (
+    <Suspense fallback={<PageSkeleton />}>
+      <Settings />
+    </Suspense>
+  );
+}
+
+async function Settings() {
+  const me = await currentUser();
+  if (!me) redirect("/signin?next=/settings");
+  const blocked = blockedMembers(me.id);
+  const muted = mutedMembers(me.id);
+
+  const people = (list: Member[], kind: "block" | "mute", empty: string) =>
+    list.length ? (
+      <div className="divided">
+        {list.map((m) => (
+          <div key={m.id} className="row" style={{ padding: "12px 0", gap: 12 }}>
+            <Avatar username={m.username} name={m.display_name} size={36} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <Link href={`/u/${m.username}`} className="tile-title muted-link" style={{ display: "block" }}>{m.display_name}</Link>
+              <div className="tile-sub">@{m.username}</div>
+            </div>
+            <UndoRelationship userId={m.id} kind={kind} />
+          </div>
+        ))}
+      </div>
+    ) : (
+      <p className="faint small">{empty}</p>
+    );
+
+  return (
+    <div className="shell page stack" style={{ maxWidth: 720 }}>
+      <header>
+        <div className="eyebrow">Settings</div>
+        <h1 className="page-title" style={{ marginTop: 10 }}>Privacy and safety</h1>
+        <p className="soft" style={{ margin: "8px 0 0" }}>
+          Your listen-later queue is always private. You can <Link href="/import" className="muted-link" style={{ color: "var(--text)" }}>import your listening history</Link> any time. Read the <Link href="/guidelines" className="muted-link" style={{ color: "var(--text)" }}>community guidelines</Link>.
+        </p>
+      </header>
+      <Section title={`Blocked · ${blocked.length}`}>
+        <p className="soft small" style={{ margin: "0 0 8px" }}>
+          Blocked members can’t see your profile or reviews, follow you, like or comment, and you won’t see theirs. They aren’t told.
+        </p>
+        {people(blocked, "block", "You haven’t blocked anyone.")}
+      </Section>
+      <Section title={`Muted · ${muted.length}`}>
+        <p className="soft small" style={{ margin: "0 0 8px" }}>
+          Muted members’ logs and reviews are hidden from you. They can still see and interact with yours.
+        </p>
+        {people(muted, "mute", "You haven’t muted anyone.")}
+      </Section>
+    </div>
+  );
+}
