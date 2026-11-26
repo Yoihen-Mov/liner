@@ -64,7 +64,7 @@ Every push to `main` deploys again. Good to know:
 - **SQLite through libSQL** (`@libsql/client`, wrapped in `src/lib/db.ts`): a local file in development, a Turso database in production. Plain SQL in `src/lib/queries.ts` and `db/schema.sql`; independent queries on a page run in parallel, since each one is a network round trip in production.
 - **Server Actions** for every write (`src/lib/actions.ts`), with optimistic UI on toggles.
 - **MusicBrainz** (`src/lib/musicbrainz.ts`) is the catalog, rate-limited to one request a second with retry on 503. Covers come from the Cover Art Archive.
-- **Design system** in `src/app/globals.css`: dark and light themes from the system setting, Instrument Serif and Inter, one orange accent.
+- **Design system** in `src/app/globals.css`: liner notes on warm paper, with record blue and an orange stripe; Instrument Serif italics for headlines, Instrument Sans for text, DM Mono for small print, Caveat for handwritten notes and Sacramento for the wordmark. Sections are numbered like a tracklist, and album covers slide their record out on hover. Light by default, with a dark "after hours" theme from the system setting.
 
 ## Not built yet
 

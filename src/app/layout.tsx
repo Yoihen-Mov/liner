@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Suspense } from "react";
 import Link from "next/link";
-import { Inter, Instrument_Serif } from "next/font/google";
+import { Caveat, DM_Mono, Instrument_Sans, Instrument_Serif, Sacramento } from "next/font/google";
 import "./globals.css";
 import { AppProviders } from "@/components/AppProviders";
 import { LogTrigger, MobileTabBar, NavLinks, SearchTrigger, UserMenu } from "@/components/Controls";
@@ -10,8 +10,14 @@ import { openReportCount } from "@/lib/moderation";
 import { unreadCount } from "@/lib/queries";
 import { SITE_URL } from "@/lib/site";
 
-const sans = Inter({ subsets: ["latin"], variable: "--font-sans", display: "swap" });
+const sans = Instrument_Sans({ subsets: ["latin"], variable: "--font-sans", display: "swap" });
 const serif = Instrument_Serif({ subsets: ["latin"], weight: "400", style: ["normal", "italic"], variable: "--font-serif", display: "swap" });
+// Labels, track numbers and dates, like the small print on a sleeve
+const mono = DM_Mono({ subsets: ["latin"], weight: ["400", "500"], variable: "--font-mono", display: "swap" });
+// Notes in the margin
+const hand = Caveat({ subsets: ["latin"], variable: "--font-hand", display: "swap" });
+// The wordmark, signed like a record
+const script = Sacramento({ subsets: ["latin"], weight: "400", variable: "--font-script", display: "swap" });
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -20,7 +26,13 @@ export const metadata: Metadata = {
 };
 
 // Let the phone tab bar sit behind the home indicator and use the safe-area insets
-export const viewport: Viewport = { viewportFit: "cover", themeColor: "#111215" };
+export const viewport: Viewport = {
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f8f4ec" },
+    { media: "(prefers-color-scheme: dark)", color: "#131116" },
+  ],
+};
 
 async function TabBar() {
   const me = await currentUser();
@@ -54,13 +66,13 @@ async function NavUser() {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={`${sans.variable} ${serif.variable}`}>
+    <html lang="en" className={`${sans.variable} ${serif.variable} ${mono.variable} ${hand.variable} ${script.variable}`}>
       <body>
         <AppProviders>
           <header className="nav">
             <div className="shell nav-inner">
               <Link href="/" className="wordmark" aria-label="Liner home">
-                Liner<span>.</span>
+                Liner
               </Link>
               <Suspense
                 fallback={

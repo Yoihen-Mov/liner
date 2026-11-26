@@ -21,7 +21,10 @@ export function AlbumTile({
 }) {
   return (
     <Link href={`/album/${album.id}`} className="tile">
-      <CoverArt id={album.id} title={album.title} rank={rank} />
+      <div className="sleeve">
+        <span className="sleeve-disc" aria-hidden />
+        <CoverArt id={album.id} title={album.title} rank={rank} />
+      </div>
       <div>
         <div className="tile-title">{album.title}</div>
         {showArtist ? <div className="tile-sub">{album.artist_credit}</div> : null}

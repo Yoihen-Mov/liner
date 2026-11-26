@@ -79,7 +79,10 @@ async function AlbumContent({ params }: { params: Promise<{ id: string }> }) {
   return (
     <div className="shell page stack">
       <section className="album-hero">
-        <CoverArt id={id} title={album.title} size={500} priority />
+        <div className="sleeve sleeve-peek">
+          <span className="sleeve-disc" aria-hidden />
+          <CoverArt id={id} title={album.title} size={500} priority />
+        </div>
         <div>
           <div className="eyebrow">
             {kind}
@@ -208,7 +211,7 @@ async function AlbumContent({ params }: { params: Promise<{ id: string }> }) {
                           <span className="n">{t.position}</span>
                           <span className="tt">
                             {t.title}
-                            {standouts.has(`${t.disc}-${t.position}`) ? <span className="standout-chip">Standout</span> : null}
+                            {standouts.has(`${t.disc}-${t.position}`) ? <span className="standout-chip">standout!</span> : null}
                           </span>
                           <span className="avg">{trackNote(`${t.disc}-${t.position}`)}</span>
                           <span className="t">{duration(t.length_ms)}</span>

@@ -138,9 +138,8 @@ export function UserMenu({ username, name, openReports }: { username: string; na
             </Link>
           ) : null}
           <hr />
-          <form action={signOut}>
-            <button type="submit">Sign out</button>
-          </form>
+          {/* A plain button, not a form: the menu closes on click, which would unmount a form before it submits */}
+          <button type="button" onClick={() => void signOut()}>Sign out</button>
         </div>
       ) : null}
     </div>
@@ -149,7 +148,7 @@ export function UserMenu({ username, name, openReports }: { username: string; na
 
 /* ---------- Album actions ---------- */
 
-export function LogButton({ target, label, signedIn }: { target: LogTarget; label?: string; signedIn: boolean }) {
+export function LogButton({ target, label, signedIn, quiet = false }: { target: LogTarget; label?: string; signedIn: boolean; quiet?: boolean }) {
   const { openLog } = useApp();
   const path = usePathname();
   if (!signedIn) {
@@ -160,7 +159,7 @@ export function LogButton({ target, label, signedIn }: { target: LogTarget; labe
     );
   }
   return (
-    <button className="btn btn-primary" onClick={() => openLog(target)}>
+    <button className={quiet ? "btn btn-sm" : "btn btn-primary"} onClick={() => openLog(target)}>
       <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" /></svg>
       {label ?? (target.hasLogged ? "Log again" : "Log")}
     </button>

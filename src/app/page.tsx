@@ -1,5 +1,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import Image from "next/image";
+import photo from "../../public/handle-with-care.jpg";
 import { currentUser, type User } from "@/lib/auth";
 import { feed, popularAlbums, queueFor, recentReviews, suggestedMembers, tasteMatch } from "@/lib/queries";
 import { AlbumGrid, AlbumTile } from "@/components/AlbumTile";
@@ -28,25 +30,39 @@ async function Landing() {
     <div className="shell">
       <section className="hero">
         <div>
-          <div className="eyebrow">The social diary for music</div>
-          <h1 className="display" style={{ margin: "18px 0 22px" }}>
-            Every record,
-            <br />
-            remembered.
-          </h1>
-          <p className="soft" style={{ fontSize: 19, maxWidth: 520, margin: "0 0 32px" }}>
-            Log what you hear, rate it in half-stars, write about it, and find what to play next through people whose taste you trust.
+          <p className="hand hero-hello">so, what are you listening to?</p>
+          <h1 className="display">Share the music you like with everyone, everywhere.</h1>
+          <p className="hero-lede">
+            Liner is a diary for the records in your life. Log what you hear, rate it in half-stars, write your own liner notes,
+            and find what to play next through people whose taste you trust.
           </p>
           <div className="row">
             <Link href="/signup" className="btn btn-primary" style={{ height: 46, padding: "0 22px" }}>Start your diary</Link>
             <Link href="/discover" className="btn" style={{ height: 46, padding: "0 22px" }}>Explore</Link>
           </div>
         </div>
-        <div className="hero-covers" aria-hidden>
-          {popular.slice(0, 9).map((a) => (
-            <CoverArt key={a.id} id={a.id} title={a.title} priority />
-          ))}
-        </div>
+        <figure className="hero-photo">
+          <div className="stripes" aria-hidden>
+            <span />
+            <span />
+            <span />
+          </div>
+          <div className="print">
+            <Image
+              src={photo}
+              alt="Two framed prints of a hand holding a blue vinyl record, above the rule: always handle your record by its edges."
+              sizes="(max-width: 900px) 100vw, 560px"
+              placeholder="blur"
+              priority
+            />
+          </div>
+          <figcaption className="hand hero-caption">
+            <svg width="46" height="42" viewBox="0 0 46 42" aria-hidden>
+              <path d="M5 38c4-12 13-22 33-29M30 4l9 4-5 8" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            rule no. 1: handle with care
+          </figcaption>
+        </figure>
       </section>
       <div className="stack" style={{ paddingBottom: 96 }}>
         <Section title="Popular this week" link={{ href: "/discover", label: "Discover more" }}>
@@ -77,7 +93,7 @@ async function Feed({ me }: { me: User }) {
       <div className="two-col">
         <div>
           <h1 className="page-title" style={{ marginBottom: 8 }}>From people you follow</h1>
-          <p className="soft" style={{ margin: "0 0 12px" }}>Newest first. No algorithm.</p>
+          <p className="hand feed-note">newest first, no algorithm. promise.</p>
           {items.length ? (
             <>
               <div className="divided">
@@ -106,7 +122,7 @@ async function Feed({ me }: { me: User }) {
                       <div className="tile-title">{a.title}</div>
                       <div className="tile-sub">{a.artist_credit}</div>
                     </div>
-                    <LogButton signedIn label="Log" target={{ id: a.id, title: a.title, artist: a.artist_credit, year: year(a.first_release_date) }} />
+                    <LogButton signedIn quiet label="Log" target={{ id: a.id, title: a.title, artist: a.artist_credit, year: year(a.first_release_date) }} />
                   </div>
                 ))}
               </div>

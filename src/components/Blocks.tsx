@@ -163,7 +163,7 @@ export function OpenIn({ title, artist }: { title: string; artist: string }) {
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="empty">
-      <span className="serif">{title}</span>
+      <span className="empty-title">{title}</span>
       {children}
     </div>
   );
