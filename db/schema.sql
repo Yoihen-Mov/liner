@@ -54,6 +54,23 @@ CREATE TABLE IF NOT EXISTS albums (
 );
 CREATE INDEX IF NOT EXISTS albums_artist ON albums(artist_id);
 CREATE INDEX IF NOT EXISTS albums_title ON albums(title COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS albums_released ON albums(first_release_date);
+
+-- Search index: one row per word of each artist name and each album's title and artist, so a
+-- search reads only the rows starting with what was typed instead of scanning the catalog
+-- (Turso bills by rows read). Kept up to date by src/lib/catalog-index.ts.
+CREATE TABLE IF NOT EXISTS search_terms (
+  term TEXT NOT NULL,
+  kind TEXT NOT NULL, -- 'artist' | 'album'
+  id   TEXT NOT NULL,
+  PRIMARY KEY (term, kind, id)
+) WITHOUT ROWID;
+
+-- Small settings and job state, e.g. when the search index was last rebuilt
+CREATE TABLE IF NOT EXISTS meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS tracks (
   album_id  TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,

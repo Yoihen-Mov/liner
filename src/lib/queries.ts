@@ -366,39 +366,13 @@ export const queueFor = (userId: number) =>
 
 /* ---------- Search ---------- */
 
-/**
- * Liner's own catalog and members, for instant results while MusicBrainz is asked. Best match
- * first (the whole name, then its start, then the start of a word), then the most logged.
- * Words can be split across artist and title: "tyler igor" finds IGOR.
- */
-export async function searchLocal(q: string) {
-  const term = q.replace(/[%_]/g, "").trim();
-  const words = term.split(/\s+/).filter(Boolean);
-  const like = `%${term}%`;
-  const spread = `%${words.join("%")}%`;
-  const rank = (col: string) =>
-    `CASE WHEN ${col} LIKE ?1 THEN 3 WHEN ${col} LIKE ?1 || '%' OR ${col} LIKE 'the ' || ?1 || '%' THEN 2 WHEN ' ' || ${col} LIKE '% ' || ?1 || '%' THEN 1 ELSE 0 END`;
-  const [albums, artists, members] = await Promise.all([
-    all<AlbumCard>(
-      `SELECT ${CARD} FROM albums a
-        WHERE a.title LIKE ?2 OR a.artist_credit LIKE ?2 OR a.artist_credit || ' ' || a.title LIKE ?3 OR a.title || ' ' || a.artist_credit LIKE ?3
-        ORDER BY max(${rank("a.title")}, ${rank("a.artist_credit")} - 1) DESC,
-                 (SELECT COUNT(*) FROM logs l WHERE l.album_id = a.id) DESC, a.first_release_date DESC
-        LIMIT 6`,
-      term, like, spread,
-    ),
-    all<{ id: string; name: string; disambiguation: string }>(
-      `SELECT id, name, disambiguation FROM artists WHERE name LIKE ?2
-        ORDER BY ${rank("name")} DESC, (SELECT COUNT(*) FROM logs l JOIN albums a ON a.id = l.album_id WHERE a.artist_id = artists.id) DESC, length(name)
-        LIMIT 4`,
-      term, like,
-    ),
-    all<{ username: string; display_name: string }>(
-      "SELECT username, display_name FROM users WHERE (username LIKE ? OR display_name LIKE ?) AND suspended_at IS NULL LIMIT 4",
-      like, like,
-    ),
-  ]);
-  return { albums, artists, members };
+/** Members for the search box, by username or display name. Albums and artists are in src/lib/search.ts. */
+export function searchMembers(q: string) {
+  const like = `%${q.replace(/[%_]/g, "").trim()}%`;
+  return all<{ username: string; display_name: string }>(
+    "SELECT username, display_name FROM users WHERE (username LIKE ? OR display_name LIKE ?) AND suspended_at IS NULL LIMIT 4",
+    like, like,
+  );
 }
 
 /* ---------- Taste match ---------- */

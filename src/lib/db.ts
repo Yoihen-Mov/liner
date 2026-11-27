@@ -30,6 +30,10 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["logs", "imported", "INTEGER NOT NULL DEFAULT 0"],
   ["albums", "genres_fetched_at", "TEXT"],
   ["users", "email", "TEXT"],
+  // Plays on ListenBrainz, filled in by the catalog pre-load (src/lib/preload.ts), so search can rank instantly
+  ["artists", "listens", "INTEGER NOT NULL DEFAULT 0"],
+  ["artists", "preloaded_at", "TEXT"],
+  ["albums", "listens", "INTEGER NOT NULL DEFAULT 0"],
 ];
 
 /** Indexes on added columns, which schema.sql can't create before the columns exist. */

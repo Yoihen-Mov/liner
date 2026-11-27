@@ -13,30 +13,95 @@ const DAY = 86_400_000;
 const TIMEOUT = 4000;
 
 export type Popularity = { listens: number; users: number };
-export type TopAlbum = { id: string; title: string; artist: string; artistId: string; year: string; type: string; listens: number };
+export type TopAlbum = {
+  id: string;
+  title: string;
+  /** The full credit, e.g. "JAY-Z & Kanye West" */
+  artist: string;
+  /** The first credited artist, whom the album is filed under */
+  artistId: string;
+  artistName: string;
+  date: string;
+  year: string;
+  type: string;
+  listens: number;
+};
 
 type Cached<T> = Map<string, { at: number; value: T }>;
 const artistCache: Cached<Popularity> = new Map();
 const albumCache: Cached<Popularity> = new Map();
 const topCache: Cached<TopAlbum[]> = new Map();
 
-async function lb<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T | null> {
+// ListenBrainz allows 30 requests per 10 seconds per address and says how many are left in each reply
+const budget = { remaining: 30, resetAt: 0 };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+type LbOptions = {
+  signal?: AbortSignal;
+  /** The catalog pre-load: waits for the rate-limit window rather than eat into what searches need. */
+  background?: boolean;
+  timeout?: number;
+};
+
+async function lb<T>(path: string, body?: unknown, { signal, background = false, timeout = TIMEOUT }: LbOptions = {}): Promise<T | null> {
+  if (background && budget.remaining < 10 && Date.now() < budget.resetAt) await sleep(budget.resetAt - Date.now() + 200);
   const headers: Record<string, string> = { "User-Agent": USER_AGENT, Accept: "application/json" };
   if (body) headers["Content-Type"] = "application/json";
   if (process.env.LISTENBRAINZ_TOKEN) headers.Authorization = `Token ${process.env.LISTENBRAINZ_TOKEN}`;
-  const timeout = AbortSignal.timeout(TIMEOUT);
+  const limit = AbortSignal.timeout(timeout);
   try {
     const res = await fetch(`${BASE}${path}`, {
       method: body ? "POST" : "GET",
       headers,
       body: body ? JSON.stringify(body) : undefined,
       cache: "no-store",
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      signal: signal ? AbortSignal.any([signal, limit]) : limit,
     });
+    const left = Number(res.headers.get("x-ratelimit-remaining"));
+    const resetIn = Number(res.headers.get("x-ratelimit-reset-in"));
+    if (Number.isFinite(left) && res.headers.has("x-ratelimit-remaining")) budget.remaining = left;
+    if (Number.isFinite(resetIn) && res.headers.has("x-ratelimit-reset-in")) budget.resetAt = Date.now() + resetIn * 1000;
+    if (res.status === 429 && background) {
+      await sleep(Math.max(1000, budget.resetAt - Date.now() + 200));
+      return lb<T>(path, body, { signal, background, timeout });
+    }
     return res.ok ? ((await res.json()) as T) : null;
   } catch {
     return null;
   }
+}
+
+/** ListenBrainz keeps its site-wide top 1000 for each of these spans; together they also catch new releases. */
+export type StatsRange = "all_time" | "year" | "half_yearly" | "month";
+export type TopArtist = { id: string; name: string; listens: number };
+export type TopListAlbum = { id: string; title: string; artist: string; artistIds: string[]; listens: number };
+
+/** The 1000 most played artists on ListenBrainz over a span. Null if unavailable. */
+export async function topArtists(range: StatsRange): Promise<TopArtist[] | null> {
+  const data = await lb<{ payload?: { artists?: { artist_mbid?: string | null; artist_name?: string; listen_count?: number }[] } }>(
+    `/stats/sitewide/artists?range=${range}&count=1000`,
+    undefined,
+    { background: true, timeout: 30_000 },
+  );
+  const rows = data?.payload?.artists;
+  if (!Array.isArray(rows)) return null;
+  return rows.flatMap((a) => (a.artist_mbid && a.artist_name ? [{ id: a.artist_mbid, name: a.artist_name, listens: Number(a.listen_count ?? 0) }] : []));
+}
+
+/** The 1000 most played albums (and singles) on ListenBrainz over a span. Null if unavailable. */
+export async function topReleaseGroups(range: StatsRange): Promise<TopListAlbum[] | null> {
+  type Row = { release_group_mbid?: string | null; release_group_name?: string; artist_name?: string; artist_mbids?: string[] | null; listen_count?: number };
+  const data = await lb<{ payload?: { release_groups?: Row[] } }>(`/stats/sitewide/release-groups?range=${range}&count=1000`, undefined, {
+    background: true,
+    timeout: 30_000,
+  });
+  const rows = data?.payload?.release_groups;
+  if (!Array.isArray(rows)) return null;
+  return rows.flatMap((r) =>
+    r.release_group_mbid && r.release_group_name
+      ? [{ id: r.release_group_mbid, title: r.release_group_name, artist: r.artist_name ?? "", artistIds: r.artist_mbids ?? [], listens: Number(r.listen_count ?? 0) }]
+      : [],
+  );
 }
 
 function fresh<T>(cache: Cached<T>, id: string): T | undefined {
@@ -59,7 +124,7 @@ async function popularity(kind: "artist" | "release-group", ids: string[], cache
   }
   if (!missing.length) return out;
   const [listKey, idKey] = kind === "artist" ? ["artist_mbids", "artist_mbid"] : ["release_group_mbids", "release_group_mbid"];
-  const rows = await lb<Record<string, unknown>[]>(`/popularity/${kind}`, { [listKey]: missing }, signal);
+  const rows = await lb<Record<string, unknown>[]>(`/popularity/${kind}`, { [listKey]: missing }, { signal });
   if (!Array.isArray(rows)) return out; // unavailable: rank without it, and ask again next time
   const found = new Map(rows.map((r) => [String(r[idKey]), { listens: Number(r.total_listen_count ?? 0), users: Number(r.total_user_count ?? 0) }]));
   for (const id of missing) {
@@ -77,27 +142,43 @@ type TopRow = {
   release_group_mbid?: string;
   total_listen_count?: number | null;
   release_group?: { name?: string; date?: string | null; type?: string | null };
-  artist?: { name?: string };
+  artist?: { name?: string; artists?: { artist_mbid?: string; name?: string }[] };
 };
 
-/** An artist's albums and EPs, most played first. Empty when ListenBrainz can't say. */
-export async function topAlbumsForArtist(artistId: string, signal?: AbortSignal): Promise<TopAlbum[]> {
+/**
+ * An artist's albums and EPs, most played first. Empty when ListenBrainz can't say; null too when
+ * `background` (the pre-load), so it can tell "no albums" from "try again later".
+ */
+export async function topAlbumsForArtist(artistId: string, signal?: AbortSignal): Promise<TopAlbum[]>;
+export async function topAlbumsForArtist(artistId: string, signal: AbortSignal | undefined, background: true): Promise<TopAlbum[] | null>;
+export async function topAlbumsForArtist(artistId: string, signal?: AbortSignal, background = false): Promise<TopAlbum[] | null> {
   const known = fresh(topCache, artistId);
   if (known) return known;
-  const rows = await lb<TopRow[]>(`/popularity/top-release-groups-for-artist/${artistId}`, undefined, signal);
-  if (!Array.isArray(rows)) return [];
+  const rows = await lb<TopRow[]>(`/popularity/top-release-groups-for-artist/${artistId}`, undefined, {
+    signal,
+    background,
+    timeout: background ? 30_000 : TIMEOUT,
+  });
+  if (!Array.isArray(rows)) return background ? null : [];
+  // The list also has albums the artist only features on (Frank Ocean's includes Tyler's Flower
+  // Boy): keep the ones credited to them, filed under the first credited artist
+  const credited = (r: TopRow) => (r.artist?.artists ?? []).filter((a) => a.artist_mbid && a.name) as { artist_mbid: string; name: string }[];
   const albums = rows
     .filter((r) => r.release_group_mbid && r.release_group?.name && ["Album", "EP"].includes(r.release_group.type ?? ""))
+    .filter((r) => credited(r).some((a) => a.artist_mbid === artistId))
     .map((r) => ({
       id: r.release_group_mbid!,
       title: r.release_group!.name!,
       artist: r.artist?.name ?? "",
-      artistId,
+      artistId: credited(r)[0].artist_mbid,
+      artistName: credited(r)[0].name,
+      date: r.release_group!.date ?? "",
       year: (r.release_group!.date ?? "").slice(0, 4),
       type: r.release_group!.type ?? "Album",
       listens: Number(r.total_listen_count ?? 0),
     }))
-    .sort((a, b) => b.listens - a.listens);
+    .sort((a, b) => b.listens - a.listens)
+    .slice(0, 30); // plenty for search; keeps the day-long cache small
   remember(topCache, artistId, albums);
   return albums;
 }

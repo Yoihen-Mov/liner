@@ -1,5 +1,6 @@
 import "server-only";
 import { all, get, run, tx, type Param } from "./db";
+import { indexCatalog } from "./catalog-index";
 import { USER_AGENT } from "./site";
 
 /**
@@ -127,6 +128,7 @@ async function upsertArtists(artists: ArtistInput[]) {
     6,
     (a) => [a.id, a.name, a["sort-name"] ?? "", a.disambiguation ?? "", a.type ?? "", a.country ?? ""],
   );
+  await indexCatalog(unique.map((a) => ({ kind: "artist", id: a.id, text: a.name })));
 }
 
 async function upsertAlbums(groups: ReleaseGroup[]) {
@@ -147,6 +149,7 @@ async function upsertAlbums(groups: ReleaseGroup[]) {
       ];
     },
   );
+  await indexCatalog(groups.map((rg) => ({ kind: "album", id: rg.id, text: `${rg.title} ${creditText(rg["artist-credit"])}` })));
 }
 
 const importing = new Map<string, Promise<boolean>>();
@@ -195,23 +198,43 @@ async function importAlbum(id: string): Promise<boolean> {
   return true;
 }
 
-/** Make sure an artist and their albums and EPs are in the local catalog. */
-export async function ensureArtist(id: string): Promise<boolean> {
+/**
+ * Make sure an artist and their albums and EPs are in the local catalog. `background` (the
+ * catalog pre-load) waits behind anyone loading a page or searching.
+ */
+export async function ensureArtist(id: string, { background = false } = {}): Promise<boolean> {
   if (!isMbid(id)) return false;
   const row = await get<{ discog_fetched_at: string | null }>("SELECT discog_fetched_at FROM artists WHERE id = ?", id);
   if (row?.discog_fetched_at) return true;
 
-  const artist = await mb<Artist>(`/artist/${id}`);
+  const artist = await mb<Artist>(`/artist/${id}`, { background });
   if (!artist) return false;
   await upsertArtists([artist]);
 
   const browse = await mb<{ "release-groups": ReleaseGroup[] }>(
     `/release-group?artist=${id}&type=album|ep&inc=artist-credits&limit=100`,
+    { background },
   );
   await tx(async () => {
     await upsertAlbums(browse?.["release-groups"] ?? []);
     await run("UPDATE artists SET discog_fetched_at = datetime('now') WHERE id = ?", id);
   });
+  return true;
+}
+
+/**
+ * Fills in MusicBrainz's details (type, release date, full artist credit) for up to 50 albums
+ * already in the catalog, in one background search. False when MusicBrainz couldn't answer.
+ */
+export async function fillReleaseGroups(ids: string[]): Promise<boolean> {
+  const wanted = ids.filter(isMbid).slice(0, 50);
+  if (!wanted.length) return true;
+  const data = await mb<{ "release-groups": ReleaseGroup[] }>(
+    `/release-group?query=${encodeURIComponent(`rgid:(${wanted.join(" OR ")})`)}&limit=100`,
+    { background: true },
+  ).catch(() => null);
+  if (!data) return false;
+  await upsertAlbums((data["release-groups"] ?? []).filter((rg) => wanted.includes(rg.id)));
   return true;
 }
 

@@ -22,4 +22,5 @@ services:
       #   LASTFM_API_KEY       turns on Last.fm history import
       #   MAIL_FROM            sender for password reset emails, e.g. Liner <hello@yourdomain.com>
       #   BREVO_API_KEY or RESEND_API_KEY   the email service that sends them (Render's free tier blocks SMTP)
-      #   LISTENBRAINZ_TOKEN   optional; only needed if ListenBrainz starts requiring a token for popularity data
+      #   LISTENBRAINZ_TOKEN   optional but recommended: free from your ListenBrainz account settings; speeds up the catalog pre-load
+      #   PRELOAD_ARTISTS      how many popular artists to pre-load (default 3000; 0 turns it off)

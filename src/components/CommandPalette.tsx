@@ -6,11 +6,6 @@ import { CoverArt } from "./CoverArt";
 import { Avatar } from "./Avatar";
 import type { LogTarget } from "./LogSheet";
 
-type LocalResults = {
-  albums?: { id: string; title: string; artist_credit: string; first_release_date: string }[];
-  artists?: { id: string; name: string; disambiguation: string }[];
-  members?: { username: string; display_name: string }[];
-};
 type ArtistHit = { id: string; name: string; sub: string };
 type AlbumHit = { id: string; title: string; artist: string; year: string; type: string };
 /** Ranked by src/lib/search.ts: best match and most played first. */
@@ -21,6 +16,16 @@ type Catalog = {
   lead: "artists" | "albums";
 };
 const NO_CATALOG: Catalog = { artists: [], artistAlbums: null, albums: [], lead: "albums" };
+/** Liner's own catalog, ranked the same way, plus members. */
+type LocalResults = Catalog & { members: { username: string; display_name: string }[] };
+const NO_LOCAL: LocalResults = { ...NO_CATALOG, members: [] };
+
+const asCatalog = (d: Partial<Catalog> | undefined): Catalog => ({
+  artists: d?.artists ?? [],
+  artistAlbums: d?.artistAlbums ?? null,
+  albums: d?.albums ?? [],
+  lead: d?.lead ?? "albums",
+});
 
 type Item =
   | { kind: "album"; id: string; title: string; sub: string; year: string; group: string }
@@ -31,7 +36,7 @@ type Item =
 export function CommandPalette({ mode, onClose, onLog }: { mode: "go" | "log"; onClose: () => void; onLog: (t: LogTarget) => void }) {
   const router = useRouter();
   const [q, setQ] = useState("");
-  const [local, setLocal] = useState<LocalResults>({});
+  const [local, setLocal] = useState<LocalResults>(NO_LOCAL);
   const [remote, setRemote] = useState<Catalog>(NO_CATALOG);
   const [remoteState, setRemoteState] = useState<"idle" | "loading" | "done" | "error">("idle");
   const [active, setActive] = useState(0);
@@ -41,7 +46,7 @@ export function CommandPalette({ mode, onClose, onLog }: { mode: "go" | "log"; o
     setQ(value);
     setActive(0);
     if (value.trim().length < 2) {
-      setLocal({});
+      setLocal(NO_LOCAL);
       setRemote(NO_CATALOG);
       setRemoteState("idle");
     }
@@ -54,7 +59,7 @@ export function CommandPalette({ mode, onClose, onLog }: { mode: "go" | "log"; o
     const t1 = setTimeout(() => {
       fetch(`/api/search?q=${encodeURIComponent(term)}`, { signal: ctrl.signal })
         .then((r) => r.json())
-        .then(setLocal)
+        .then((d: Partial<LocalResults>) => setLocal({ ...asCatalog(d), members: d.members ?? [] }))
         .catch(() => {});
     }, 80);
     const t2 = setTimeout(() => {
@@ -62,7 +67,7 @@ export function CommandPalette({ mode, onClose, onLog }: { mode: "go" | "log"; o
       fetch(`/api/search?scope=remote&q=${encodeURIComponent(term)}`, { signal: ctrl.signal })
         .then((r) => r.json())
         .then((d: Catalog & { error?: string }) => {
-          setRemote({ artists: d.artists ?? [], artistAlbums: d.artistAlbums ?? null, albums: d.albums ?? [], lead: d.lead ?? "albums" });
+          setRemote(asCatalog(d));
           setRemoteState(d.error ? "error" : "done");
           setActive(0); // the ranked results reorder the list: start again from the best match
         })
@@ -76,9 +81,10 @@ export function CommandPalette({ mode, onClose, onLog }: { mode: "go" | "log"; o
   }, [q]);
 
   /*
-   * Liner's own results show instantly. Once the ranked catalog arrives it takes over: the best
-   * section first (an artist, then their most played albums, when the search is for an artist),
-   * with anything only Liner has added after it.
+   * Liner's own catalog answers instantly, already ranked; for anything well known that's the
+   * final answer. When the wider search arrives it takes over (it includes Liner's matches too),
+   * with anything only the instant results had added after it. Either way the best section comes
+   * first: an artist and their most played albums, or albums.
    */
   const items = useMemo<Item[]>(() => {
     const seen = new Set<string>();
@@ -92,20 +98,15 @@ export function CommandPalette({ mode, onClose, onLog }: { mode: "go" | "log"; o
       seen.add(`artist:${a.id}`);
       return [{ kind: "artist", id: a.id, title: a.name, sub: a.sub, group: "Artists" }];
     };
-    const localAlbums = (local.albums ?? []).map((a) => ({ id: a.id, title: a.title, artist: a.artist_credit, year: a.first_release_date.slice(0, 4), type: "" }));
-    const localArtists = (local.artists ?? []).map((a) => ({ id: a.id, name: a.name, sub: a.disambiguation || "Artist" }));
     const members: Item[] =
-      mode === "go" ? (local.members ?? []).map((m) => ({ kind: "member", id: m.username, title: m.display_name, sub: `@${m.username}`, group: "Members" })) : [];
+      mode === "go" ? local.members.map((m) => ({ kind: "member", id: m.username, title: m.display_name, sub: `@${m.username}`, group: "Members" })) : [];
 
-    if (remoteState !== "done") {
-      return [...localAlbums.flatMap((a) => album(a, "On Liner")), ...localArtists.flatMap(artist), ...members];
-    }
-    const artists = [...remote.artists, ...localArtists].flatMap(artist).slice(0, 4);
-    const fromArtist = remote.artistAlbums
-      ? remote.artistAlbums.albums.flatMap((a) => album(a, `Popular from ${remote.artistAlbums!.artist.name}`))
-      : [];
-    const albums = [...remote.albums, ...localAlbums].flatMap((a) => album(a, "Albums"));
-    return remote.lead === "artists" ? [...artists, ...fromArtist, ...albums, ...members] : [...albums, ...artists, ...members];
+    const view = remoteState === "done" ? remote : local;
+    const extra = remoteState === "done" ? local : NO_CATALOG;
+    const artists = [...view.artists, ...extra.artists].flatMap(artist).slice(0, 4);
+    const fromArtist = view.artistAlbums ? view.artistAlbums.albums.flatMap((a) => album(a, `Popular from ${view.artistAlbums!.artist.name}`)) : [];
+    const albums = [...view.albums, ...extra.albums].flatMap((a) => album(a, "Albums")).slice(0, 10);
+    return view.lead === "artists" ? [...artists, ...fromArtist, ...albums, ...members] : [...albums, ...artists, ...members];
   }, [local, remote, remoteState, mode]);
 
   useEffect(() => {
