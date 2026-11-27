@@ -56,7 +56,7 @@ Every push to `main` deploys again. Good to know:
 
 | Area | Built |
 | --- | --- |
-| Catalog | ⌘K search across Liner and all of MusicBrainz; album pages with cover, tracklist, average, histogram, friends’ ratings and reviews; artist discographies. Albums import on first visit. |
+| Catalog | ⌘K search across Liner and all of MusicBrainz, ranked by how well the name matches and how much it's played on ListenBrainz: “tyler” leads with Tyler, The Creator and his most played albums, “blonde” with Frank Ocean’s Blonde, and half-typed words work (“kendr”). Liner’s own matches show instantly while MusicBrainz answers; album pages with cover, tracklist, average, histogram, friends’ ratings and reviews; artist discographies. Albums import on first visit. |
 | Logging | Quick-log sheet: date, half-star rating (tap, drag or arrow keys), like, review, relisten, optional per-track ratings. ⌘Enter saves. Album tracklists show each track’s average and mark standout tracks. |
 | Social | Follow members; chronological feed that ends with “You’re caught up”; review likes and comments; notifications for follows, likes and comments; taste match (0–100%) on profiles and in suggestions; album pages lead with the average from people you follow. |
 | Imports | `/import`: Spotify extended streaming history (parsed in the browser), any CSV with artist and album columns, and Last.fm (needs `LASTFM_API_KEY` in `.env.local`). Albums are matched to MusicBrainz in the background and land in the diary marked Imported, never in feeds. |
@@ -74,7 +74,8 @@ Every push to `main` deploys again. Good to know:
 - **Next.js 16** (App Router, Cache Components). Every page streams its data inside `<Suspense>` with a skeleton; `currentUser()` in `src/lib/auth.ts` marks the request-time boundary.
 - **SQLite through libSQL** (`@libsql/client`, wrapped in `src/lib/db.ts`): a local file in development, a Turso database in production. Plain SQL in `src/lib/queries.ts` and `db/schema.sql`; independent queries on a page run in parallel, since each one is a network round trip in production.
 - **Server Actions** for every write (`src/lib/actions.ts`), with optimistic UI on toggles.
-- **MusicBrainz** (`src/lib/musicbrainz.ts`) is the catalog, rate-limited to one request a second with retry on 503. Covers come from the Cover Art Archive.
+- **MusicBrainz** (`src/lib/musicbrainz.ts`) is the catalog, rate-limited to one request a second with retry on 503; searches and page loads go ahead of imports and genre backfill, and a search the person has typed past leaves the queue. Covers come from the Cover Art Archive.
+- **Search** (`src/lib/search.ts`) asks MusicBrainz for artist and album candidates, adds matches already in Liner's catalog, and re-ranks them with listen counts from **ListenBrainz** (`src/lib/listenbrainz.ts`, cached for a day). Answers are cached for six hours. If ListenBrainz is down, search falls back to text match alone; `LISTENBRAINZ_TOKEN` is sent if set, should ListenBrainz start requiring one.
 - **Design system** in `src/app/globals.css`, after record shops and radio stations (NTS, Rough Trade, Stones Throw, Warp): paper and ink with one orange; Archivo for everything, extra condensed and heavy for headlines; catalogue-style small print in capitals, with DM Mono for catalogue and track numbers; square corners and hard rules. Handwriting only in the signed Sacramento logo and Caveat shelf-talker notes. Album covers slide their record out on hover. Light by default, dark from the system setting.
 
 ## Not built yet

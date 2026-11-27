@@ -11,7 +11,16 @@ type LocalResults = {
   artists?: { id: string; name: string; disambiguation: string }[];
   members?: { username: string; display_name: string }[];
 };
-type CatalogHit = { id: string; title: string; artist: string; year: string; type: string };
+type ArtistHit = { id: string; name: string; sub: string };
+type AlbumHit = { id: string; title: string; artist: string; year: string; type: string };
+/** Ranked by src/lib/search.ts: best match and most played first. */
+type Catalog = {
+  artists: ArtistHit[];
+  artistAlbums: { artist: ArtistHit; albums: AlbumHit[] } | null;
+  albums: AlbumHit[];
+  lead: "artists" | "albums";
+};
+const NO_CATALOG: Catalog = { artists: [], artistAlbums: null, albums: [], lead: "albums" };
 
 type Item =
   | { kind: "album"; id: string; title: string; sub: string; year: string; group: string }
@@ -23,7 +32,7 @@ export function CommandPalette({ mode, onClose, onLog }: { mode: "go" | "log"; o
   const router = useRouter();
   const [q, setQ] = useState("");
   const [local, setLocal] = useState<LocalResults>({});
-  const [remote, setRemote] = useState<CatalogHit[]>([]);
+  const [remote, setRemote] = useState<Catalog>(NO_CATALOG);
   const [remoteState, setRemoteState] = useState<"idle" | "loading" | "done" | "error">("idle");
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
@@ -33,7 +42,7 @@ export function CommandPalette({ mode, onClose, onLog }: { mode: "go" | "log"; o
     setActive(0);
     if (value.trim().length < 2) {
       setLocal({});
-      setRemote([]);
+      setRemote(NO_CATALOG);
       setRemoteState("idle");
     }
   };
@@ -52,12 +61,13 @@ export function CommandPalette({ mode, onClose, onLog }: { mode: "go" | "log"; o
       setRemoteState("loading");
       fetch(`/api/search?scope=remote&q=${encodeURIComponent(term)}`, { signal: ctrl.signal })
         .then((r) => r.json())
-        .then((d) => {
-          setRemote(d.catalog ?? []);
+        .then((d: Catalog & { error?: string }) => {
+          setRemote({ artists: d.artists ?? [], artistAlbums: d.artistAlbums ?? null, albums: d.albums ?? [], lead: d.lead ?? "albums" });
           setRemoteState(d.error ? "error" : "done");
+          setActive(0); // the ranked results reorder the list: start again from the best match
         })
         .catch((e) => e.name !== "AbortError" && setRemoteState("error"));
-    }, 350);
+    }, 250);
     return () => {
       ctrl.abort();
       clearTimeout(t1);
@@ -65,23 +75,38 @@ export function CommandPalette({ mode, onClose, onLog }: { mode: "go" | "log"; o
     };
   }, [q]);
 
+  /*
+   * Liner's own results show instantly. Once the ranked catalog arrives it takes over: the best
+   * section first (an artist, then their most played albums, when the search is for an artist),
+   * with anything only Liner has added after it.
+   */
   const items = useMemo<Item[]>(() => {
-    const out: Item[] = [];
     const seen = new Set<string>();
-    for (const a of local.albums ?? []) {
-      seen.add(a.id);
-      out.push({ kind: "album", id: a.id, title: a.title, sub: a.artist_credit, year: a.first_release_date.slice(0, 4), group: "On Liner" });
+    const album = (a: AlbumHit, group: string): Item[] => {
+      if (seen.has(`album:${a.id}`)) return [];
+      seen.add(`album:${a.id}`);
+      return [{ kind: "album", id: a.id, title: a.title, sub: a.artist, year: a.year, group }];
+    };
+    const artist = (a: ArtistHit): Item[] => {
+      if (mode !== "go" || seen.has(`artist:${a.id}`)) return [];
+      seen.add(`artist:${a.id}`);
+      return [{ kind: "artist", id: a.id, title: a.name, sub: a.sub, group: "Artists" }];
+    };
+    const localAlbums = (local.albums ?? []).map((a) => ({ id: a.id, title: a.title, artist: a.artist_credit, year: a.first_release_date.slice(0, 4), type: "" }));
+    const localArtists = (local.artists ?? []).map((a) => ({ id: a.id, name: a.name, sub: a.disambiguation || "Artist" }));
+    const members: Item[] =
+      mode === "go" ? (local.members ?? []).map((m) => ({ kind: "member", id: m.username, title: m.display_name, sub: `@${m.username}`, group: "Members" })) : [];
+
+    if (remoteState !== "done") {
+      return [...localAlbums.flatMap((a) => album(a, "On Liner")), ...localArtists.flatMap(artist), ...members];
     }
-    if (mode === "go") {
-      for (const a of local.artists ?? []) out.push({ kind: "artist", id: a.id, title: a.name, sub: a.disambiguation || "Artist", group: "Artists" });
-      for (const m of local.members ?? []) out.push({ kind: "member", id: m.username, title: m.display_name, sub: `@${m.username}`, group: "Members" });
-    }
-    for (const h of remote) {
-      if (seen.has(h.id)) continue;
-      out.push({ kind: "album", id: h.id, title: h.title, sub: h.artist, year: h.year, group: "From the catalog" });
-    }
-    return out;
-  }, [local, remote, mode]);
+    const artists = [...remote.artists, ...localArtists].flatMap(artist).slice(0, 4);
+    const fromArtist = remote.artistAlbums
+      ? remote.artistAlbums.albums.flatMap((a) => album(a, `Popular from ${remote.artistAlbums!.artist.name}`))
+      : [];
+    const albums = [...remote.albums, ...localAlbums].flatMap((a) => album(a, "Albums"));
+    return remote.lead === "artists" ? [...artists, ...fromArtist, ...albums, ...members] : [...albums, ...artists, ...members];
+  }, [local, remote, remoteState, mode]);
 
   useEffect(() => {
     listRef.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });

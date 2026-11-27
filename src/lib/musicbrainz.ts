@@ -13,34 +13,67 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const isMbid = (id: string) => UUID.test(id);
 
 let lastCall = 0;
-let chain: Promise<unknown> = Promise.resolve();
-
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function mb<T>(pathAndQuery: string): Promise<T | null> {
-  const job = chain.then(async () => {
-    const sep = pathAndQuery.includes("?") ? "&" : "?";
-    for (let attempt = 0; ; attempt++) {
-      const wait = lastCall + 1100 - Date.now();
-      if (wait > 0) await sleep(wait);
-      lastCall = Date.now();
-      const res = await fetch(`${BASE}${pathAndQuery}${sep}fmt=json`, {
-        headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
-        cache: "no-store",
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (res.status === 404 || res.status === 400) return null;
-      // 503 is MusicBrainz's rate-limit answer: back off briefly and retry
-      if (res.status === 503 && attempt < 3) {
-        await sleep(1500 * (attempt + 1));
-        continue;
-      }
-      if (!res.ok) throw new Error(`MusicBrainz responded ${res.status}`);
-      return (await res.json()) as T;
+type Job = { run: () => Promise<void> };
+// Someone waiting on a page or a search goes ahead of imports and genre backfill
+const queues = { now: [] as Job[], later: [] as Job[] };
+let pumping = false;
+
+async function pump() {
+  if (pumping) return;
+  pumping = true;
+  try {
+    for (let job = queues.now.shift() ?? queues.later.shift(); job; job = queues.now.shift() ?? queues.later.shift()) await job.run();
+  } finally {
+    pumping = false;
+  }
+}
+
+async function request<T>(pathAndQuery: string): Promise<T | null> {
+  const sep = pathAndQuery.includes("?") ? "&" : "?";
+  for (let attempt = 0; ; attempt++) {
+    const wait = lastCall + 1100 - Date.now();
+    if (wait > 0) await sleep(wait);
+    lastCall = Date.now();
+    const res = await fetch(`${BASE}${pathAndQuery}${sep}fmt=json`, {
+      headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (res.status === 404 || res.status === 400) return null;
+    // 503 is MusicBrainz's rate-limit (and "busy") answer: back off briefly and retry
+    if (res.status === 503 && attempt < 3) {
+      await sleep(1500 * (attempt + 1));
+      continue;
     }
+    if (!res.ok) throw new Error(`MusicBrainz responded ${res.status}`);
+    return (await res.json()) as T;
+  }
+}
+
+type MbOptions = {
+  /** Imports and genre backfill: runs only when nobody is waiting on a page or a search. */
+  background?: boolean;
+  /** A search the person has typed past: if it's still queued when its turn comes, it's dropped. */
+  signal?: AbortSignal;
+};
+
+/** One request at a time, about one a second, as MusicBrainz asks. */
+function mb<T>(pathAndQuery: string, { background = false, signal }: MbOptions = {}): Promise<T | null> {
+  return new Promise<T | null>((resolve, reject) => {
+    (background ? queues.later : queues.now).push({
+      run: async () => {
+        if (signal?.aborted) return reject(signal.reason);
+        try {
+          resolve(await request<T>(pathAndQuery));
+        } catch (e) {
+          reject(e);
+        }
+      },
+    });
+    void pump();
   });
-  chain = job.catch(() => undefined);
-  return job;
 }
 
 type Credit = { name: string; joinphrase?: string; artist: { id: string; name: string; "sort-name"?: string; disambiguation?: string } };
@@ -65,6 +98,8 @@ export type CatalogHit = {
   artistId: string | null;
   year: string;
   type: string;
+  /** MusicBrainz secondary types: Live, Compilation, Mixtape/Street… */
+  secondary?: string[];
 };
 
 const creditText = (credits: Credit[] = []) => credits.map((c) => c.name + (c.joinphrase ?? "")).join("");
@@ -180,7 +215,6 @@ export async function ensureArtist(id: string): Promise<boolean> {
   return true;
 }
 
-const searchCache = new Map<string, { at: number; hits: CatalogHit[] }>();
 /** Release groups the server fetched for recent searches, so logging from search needs no extra request. */
 const recentGroups = new Map<string, ReleaseGroup>();
 
@@ -200,32 +234,37 @@ export async function ensureAlbumQuick(id: string): Promise<boolean> {
   return ensureAlbum(id);
 }
 
-/** Search MusicBrainz release groups. Results are cached for 10 minutes and not stored until opened. */
-export async function searchCatalog(q: string): Promise<CatalogHit[]> {
-  const key = q.trim().toLowerCase();
-  if (key.length < 2) return [];
-  const cached = searchCache.get(key);
-  if (cached && Date.now() - cached.at < 600_000) return cached.hits;
+export type MbArtistHit = {
+  id: string;
+  name: string;
+  disambiguation?: string;
+  type?: string | null;
+  country?: string | null;
+  score?: number;
+  aliases?: { name: string }[];
+};
 
-  const data = await mb<{ "release-groups": ReleaseGroup[] }>(
-    `/release-group?query=${encodeURIComponent(key)}&dismax=true&limit=12`,
-  );
-  const groups = (data?.["release-groups"] ?? []).filter(
-    (rg) => rg["primary-type"] && ["Album", "EP", "Single"].includes(rg["primary-type"]),
-  );
+/** Raw MusicBrainz artist search (Lucene syntax), ahead of background work. search.ts does the ranking. */
+export async function searchArtists(lucene: string, signal?: AbortSignal): Promise<MbArtistHit[]> {
+  const data = await mb<{ artists?: MbArtistHit[] }>(`/artist?query=${encodeURIComponent(lucene)}&limit=100`, { signal });
+  return data?.artists ?? [];
+}
+
+/** Raw MusicBrainz album, EP and single search (Lucene syntax). Not stored until someone opens or logs one. */
+export async function searchReleaseGroups(lucene: string, signal?: AbortSignal): Promise<CatalogHit[]> {
+  const data = await mb<{ "release-groups": ReleaseGroup[] }>(`/release-group?query=${encodeURIComponent(lucene)}&limit=100`, { signal });
+  const groups = (data?.["release-groups"] ?? []).filter((rg) => rg["primary-type"] && ["Album", "EP", "Single"].includes(rg["primary-type"]));
   for (const rg of groups) recentGroups.set(rg.id, rg);
   if (recentGroups.size > 2000) recentGroups.clear();
-  const hits = groups
-    .map((rg) => ({
-      id: rg.id,
-      title: rg.title,
-      artist: creditText(rg["artist-credit"]),
-      artistId: rg["artist-credit"]?.[0]?.artist.id ?? null,
-      year: (rg["first-release-date"] ?? "").slice(0, 4),
-      type: rg["primary-type"] ?? "",
-    }));
-  searchCache.set(key, { at: Date.now(), hits });
-  return hits;
+  return groups.map((rg) => ({
+    id: rg.id,
+    title: rg.title,
+    artist: creditText(rg["artist-credit"]),
+    artistId: rg["artist-credit"]?.[0]?.artist.id ?? null,
+    year: (rg["first-release-date"] ?? "").slice(0, 4),
+    type: rg["primary-type"] ?? "",
+    secondary: rg["secondary-types"] ?? [],
+  }));
 }
 
 /** Cover Art Archive serves the front cover of a release group at a stable URL. */
@@ -253,6 +292,7 @@ export async function matchReleaseGroup(artist: string, album: string): Promise<
   const title = cleanAlbumTitle(album);
   const data = await mb<{ "release-groups": ReleaseGroup[] }>(
     `/release-group?query=${encodeURIComponent(`releasegroup:"${esc(title)}" AND artist:"${esc(artist)}"`)}&limit=5`,
+    { background: true },
   );
   const best = (data?.["release-groups"] ?? []).find((rg) => (rg.score ?? 0) >= 80);
   if (!best) return null;
@@ -301,11 +341,11 @@ export async function backfillGenres(albumIds: string[]) {
       for (const id of genreQueue) {
         genreQueue.delete(id);
         try {
-          const rg = await mb<ReleaseGroup>(`/release-group/${id}?inc=genres+artist-credits`);
+          const rg = await mb<ReleaseGroup>(`/release-group/${id}?inc=genres+artist-credits`, { background: true });
           let genres = rg?.genres ?? [];
           const artistId = rg?.["artist-credit"]?.[0]?.artist.id;
           if (!genres.length && artistId) {
-            genres = (await mb<{ genres?: { name: string; count: number }[] }>(`/artist/${artistId}?inc=genres`))?.genres ?? [];
+            genres = (await mb<{ genres?: { name: string; count: number }[] }>(`/artist/${artistId}?inc=genres`, { background: true }))?.genres ?? [];
           }
           await saveGenres(id, genres);
         } catch {
