@@ -176,9 +176,24 @@ export async function albumReviews(albumId: string, meId: number): Promise<Album
 
 /* ---------- Artists ---------- */
 
+export type ArtistRow = {
+  id: string;
+  name: string;
+  disambiguation: string;
+  type: string;
+  country: string;
+  /** From Wikimedia Commons, shown with its credit and licence (src/lib/artist-photos.ts) */
+  photo_url: string | null;
+  photo_page: string | null;
+  photo_credit: string | null;
+  photo_license: string | null;
+  photo_license_url: string | null;
+};
+
 export const getArtist = (id: string) =>
-  get<{ id: string; name: string; disambiguation: string; type: string; country: string }>(
-    "SELECT id, name, disambiguation, type, country FROM artists WHERE id = ?",
+  get<ArtistRow>(
+    `SELECT id, name, disambiguation, type, country, photo_url, photo_page, photo_credit, photo_license, photo_license_url
+       FROM artists WHERE id = ?`,
     id,
   );
 

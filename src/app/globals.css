@@ -281,6 +281,24 @@ aside .section-title { font-size: 21px; }
   .album-hero { grid-template-columns: 1fr; gap: 24px; }
   .album-hero .sleeve { max-width: 240px; }
 }
+
+/* Artist page: a Wikimedia Commons photo, square like a sleeve, with its credit underneath */
+.artist-hero { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 40px; align-items: end; }
+.artist-photo { margin: 0; }
+.artist-photo img {
+  display: block; width: 100%; aspect-ratio: 1; object-fit: cover; object-position: 50% 25%;
+  background: var(--bg-sunken); border: 2px solid var(--text); box-shadow: var(--shadow);
+}
+.artist-photo figcaption { margin-top: 8px; font-size: 11px; line-height: 1.4; color: var(--text-faint); }
+.artist-photo figcaption a { color: var(--text-soft); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 2px; }
+.artist-photo figcaption a:hover { color: var(--text); }
+@media (max-width: 760px) {
+  .artist-hero { grid-template-columns: 1fr; gap: 20px; }
+  .artist-photo { max-width: 200px; }
+}
+
+/* An artist's photo in a list (search results), round like a member's */
+.artist-avatar { width: 44px; height: 44px; border-radius: 999px; object-fit: cover; object-position: 50% 25%; background: var(--bg-sunken); }
 .histogram { display: flex; align-items: flex-end; gap: 3px; height: 56px; }
 .histogram span { flex: 1; min-height: 2px; background: var(--line-strong); border-radius: 2px 2px 0 0; }
 .histogram span.mine { background: var(--accent); }

@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { currentUser } from "@/lib/auth";
 import { ensureArtist } from "@/lib/musicbrainz";
+import { ensureArtistPhoto } from "@/lib/artist-photos";
 import { artistAlbums, getArtist } from "@/lib/queries";
 import { AlbumGrid, AlbumTile } from "@/components/AlbumTile";
 import { Empty, PageSkeleton, Section } from "@/components/Blocks";
@@ -31,6 +32,7 @@ async function ArtistContent({ params }: { params: Promise<{ id: string }> }) {
   } catch {
     found = !!(await getArtist(id));
   }
+  if (found) await ensureArtistPhoto(id).catch(() => undefined); // first visit: a few seconds at most
   const artist = found ? await getArtist(id) : undefined;
   if (!artist) notFound();
 
@@ -51,10 +53,26 @@ async function ArtistContent({ params }: { params: Promise<{ id: string }> }) {
 
   return (
     <div className="shell page stack">
-      <header>
-        <div className="eyebrow">Artist</div>
-        <h1 className="album-title">{artist.name}</h1>
-        {meta ? <p className="soft" style={{ margin: 0 }}>{meta}</p> : null}
+      <header className={artist.photo_url ? "artist-hero" : undefined}>
+        {artist.photo_url ? (
+          <figure className="artist-photo">
+            {/* eslint-disable-next-line @next/next/no-img-element -- served by Wikimedia Commons */}
+            <img src={artist.photo_url} alt={`Photo of ${artist.name}`} decoding="async" />
+            {/* Free licences ask for the photographer and licence to be credited wherever the photo is shown */}
+            <figcaption>
+              Photo:{" "}
+              <a href={artist.photo_page ?? undefined} target="_blank" rel="noopener noreferrer">{artist.photo_credit}</a>
+              {" · "}
+              <a href={artist.photo_license_url ?? undefined} target="_blank" rel="noopener noreferrer license">{artist.photo_license}</a>
+              {", via Wikimedia Commons"}
+            </figcaption>
+          </figure>
+        ) : null}
+        <div>
+          <div className="eyebrow">Artist</div>
+          <h1 className="album-title">{artist.name}</h1>
+          {meta ? <p className="soft" style={{ margin: 0 }}>{meta}</p> : null}
+        </div>
       </header>
       {rated.length ? <Section title="Highest rated by members">{grid(rated)}</Section> : null}
       {albums.length ? <Section title={`Albums · ${albums.length}`}>{grid(albums)}</Section> : null}

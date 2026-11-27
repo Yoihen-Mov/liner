@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CoverArt } from "./CoverArt";
 import { Avatar } from "./Avatar";
+import { ArtistPhoto } from "./ArtistPhoto";
 import type { LogTarget } from "./LogSheet";
 import { loadPopularIndex, searchPopular, type PopularIndex } from "@/lib/browser-search";
 import { normalize } from "@/lib/match";
@@ -243,9 +244,7 @@ export function CommandPalette({ mode, onClose, onLog }: { mode: "go" | "log"; o
                       </svg>
                     </span>
                   ) : (
-                    <span className="avatar" style={{ width: 44, height: 44, background: "var(--bg-hover)", color: "var(--text-soft)", fontSize: 16 }} aria-hidden>
-                      {item.title[0]}
-                    </span>
+                    <ArtistPhoto id={item.id} name={item.title} />
                   )}
                   <span style={{ minWidth: 0 }}>
                     <span className="t" style={{ display: "block" }}>{item.title}</span>

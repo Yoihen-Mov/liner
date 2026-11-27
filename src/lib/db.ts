@@ -42,6 +42,13 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["track_ratings", "counted", "INTEGER NOT NULL DEFAULT 0"],
   // "Rate before you peek": hide an album's scores and reviews until you've logged it
   ["users", "blind_ratings", "INTEGER NOT NULL DEFAULT 0"],
+  // Artist photos from Wikimedia Commons, with the credit and licence they must be shown with (src/lib/artist-photos.ts)
+  ["artists", "photo_url", "TEXT"],
+  ["artists", "photo_page", "TEXT"],
+  ["artists", "photo_credit", "TEXT"],
+  ["artists", "photo_license", "TEXT"],
+  ["artists", "photo_license_url", "TEXT"],
+  ["artists", "photo_checked_at", "TEXT"],
 ];
 
 /** Indexes on added columns, which schema.sql can't create before the columns exist. */

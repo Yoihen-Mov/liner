@@ -13,6 +13,7 @@ import {
   type TopListAlbum,
 } from "./listenbrainz";
 import { ensureArtist, fillReleaseGroups } from "./musicbrainz";
+import { fillArtistPhotos } from "./artist-photos";
 
 /**
  * Fills the catalog with the music people play most, so a search for anything well known is
@@ -82,6 +83,9 @@ async function runPreload() {
       new Date().toISOString(),
     );
   }
+
+  // Artist photos from Wikimedia Commons: quick (100 artists a request), so before the long step 2
+  await fillArtistPhotos().catch((e) => console.error("Artist photos stopped; they'll be tried again", e));
 
   // 2. Each listed artist's albums, most played artists first
   const todo = await all<{ id: string; name: string }>(
