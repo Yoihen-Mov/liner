@@ -29,40 +29,47 @@ async function Landing() {
   return (
     <div className="shell">
       <section className="hero">
-        <div>
-          <p className="hand hero-hello">so, what are you listening to?</p>
-          <h1 className="display">Share the music you like with everyone, everywhere.</h1>
-          <p className="hero-lede">
-            Liner is a diary for the records in your life. Log what you hear, rate it in half-stars, write your own liner notes,
-            and find what to play next through people whose taste you trust.
-          </p>
-          <div className="row">
-            <Link href="/signup" className="btn btn-primary" style={{ height: 46, padding: "0 22px" }}>Start your diary</Link>
-            <Link href="/discover" className="btn" style={{ height: 46, padding: "0 22px" }}>Explore</Link>
-          </div>
-        </div>
-        <figure className="hero-photo">
+        <div className="hero-head">
           <div className="stripes" aria-hidden>
             <span />
             <span />
             <span />
           </div>
-          <div className="print">
+          <h1 className="display">Share the music you like with everyone, everywhere.</h1>
+          <div className="hero-cat">
+            <span>LNR-001</span>
+            <span>The social diary for music</span>
+            <span>Log · Rate · Review · Share</span>
+          </div>
+        </div>
+        <div className="hero-body">
+          <figure className="hero-photo">
             <Image
               src={photo}
               alt="Two framed prints of a hand holding a blue vinyl record, above the rule: always handle your record by its edges."
-              sizes="(max-width: 900px) 100vw, 560px"
+              sizes="(max-width: 900px) 100vw, 680px"
               placeholder="blur"
               priority
             />
+            <figcaption className="hand">rule no. 1: handle with care</figcaption>
+          </figure>
+          <div>
+            <p className="hero-lede">
+              Liner is a diary for the records in your life. Log what you hear, rate it, write about it, and find what to play
+              next through people whose taste you trust.
+            </p>
+            <div className="row">
+              <Link href="/signup" className="btn btn-primary" style={{ height: 46, padding: "0 22px" }}>Start your diary</Link>
+              <Link href="/discover" className="btn" style={{ height: 46, padding: "0 22px" }}>Explore</Link>
+            </div>
+            <ol className="sides" aria-label="What you can do on Liner">
+              <li><span className="n">A1</span><span>Log every album you play, with the day you played it</span></li>
+              <li><span className="n">A2</span><span>Rate it in half-stars, and track by track if you like</span></li>
+              <li><span className="n">B1</span><span>Write your own liner notes</span></li>
+              <li><span className="n">B2</span><span>Follow people whose taste you trust</span></li>
+            </ol>
           </div>
-          <figcaption className="hand hero-caption">
-            <svg width="46" height="42" viewBox="0 0 46 42" aria-hidden>
-              <path d="M5 38c4-12 13-22 33-29M30 4l9 4-5 8" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            rule no. 1: handle with care
-          </figcaption>
-        </figure>
+        </div>
       </section>
       <div className="stack" style={{ paddingBottom: 96 }}>
         <Section title="Popular this week" link={{ href: "/discover", label: "Discover more" }}>
@@ -92,8 +99,8 @@ async function Feed({ me }: { me: User }) {
     <div className="shell page">
       <div className="two-col">
         <div>
-          <h1 className="page-title" style={{ marginBottom: 8 }}>From people you follow</h1>
-          <p className="hand feed-note">newest first, no algorithm. promise.</p>
+          <h1 className="page-title">From people you follow</h1>
+          <p className="meta feed-note">Newest first · No algorithm</p>
           {items.length ? (
             <>
               <div className="divided">

@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Suspense } from "react";
 import Link from "next/link";
-import { Caveat, DM_Mono, Instrument_Sans, Instrument_Serif, Sacramento } from "next/font/google";
+import { Archivo, Caveat, DM_Mono, Sacramento } from "next/font/google";
 import "./globals.css";
 import { AppProviders } from "@/components/AppProviders";
 import { LogTrigger, MobileTabBar, NavLinks, SearchTrigger, UserMenu } from "@/components/Controls";
@@ -10,11 +10,11 @@ import { openReportCount } from "@/lib/moderation";
 import { unreadCount } from "@/lib/queries";
 import { SITE_URL } from "@/lib/site";
 
-const sans = Instrument_Sans({ subsets: ["latin"], variable: "--font-sans", display: "swap" });
-const serif = Instrument_Serif({ subsets: ["latin"], weight: "400", style: ["normal", "italic"], variable: "--font-serif", display: "swap" });
-// Labels, track numbers and dates, like the small print on a sleeve
+// One grotesk for everything: condensed and heavy for headlines (font-stretch), regular width for reading
+const sans = Archivo({ subsets: ["latin"], axes: ["wdth"], variable: "--font-sans", display: "swap" });
+// Catalogue numbers, track numbers and running times
 const mono = DM_Mono({ subsets: ["latin"], weight: ["400", "500"], variable: "--font-mono", display: "swap" });
-// Notes in the margin
+// Shelf-talker notes, the way a record shop writes "staff pick!"
 const hand = Caveat({ subsets: ["latin"], variable: "--font-hand", display: "swap" });
 // The wordmark, signed like a record
 const script = Sacramento({ subsets: ["latin"], weight: "400", variable: "--font-script", display: "swap" });
@@ -66,7 +66,7 @@ async function NavUser() {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={`${sans.variable} ${serif.variable} ${mono.variable} ${hand.variable} ${script.variable}`}>
+    <html lang="en" className={`${sans.variable} ${mono.variable} ${hand.variable} ${script.variable}`}>
       <body>
         <AppProviders>
           <header className="nav">
