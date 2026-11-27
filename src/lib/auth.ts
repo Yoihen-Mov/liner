@@ -14,6 +14,10 @@ export type User = {
   display_name: string;
   bio: string;
   role: "member" | "moderator";
+  /** Whether their ratings count toward public averages yet (src/lib/trust-rule.ts). */
+  trusted: number;
+  /** "Rate before you peek": hide an album's scores and reviews until they've logged it. */
+  blind_ratings: number;
 };
 
 export function hashPassword(password: string): string {
@@ -73,7 +77,7 @@ export const currentUser = cache(async function currentUser(): Promise<User | nu
   const id = jar.get(SESSION_COOKIE)?.value;
   if (!id) return null;
   const user = await get<User>(
-    `SELECT u.id, u.username, u.display_name, u.bio, u.role
+    `SELECT u.id, u.username, u.display_name, u.bio, u.role, u.trusted, u.blind_ratings
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.id = ? AND s.expires_at > ? AND u.suspended_at IS NULL`,
     id,

@@ -28,6 +28,17 @@ if (process.env.TURSO_DATABASE_URL) {
 const name = username.replace(/^@/, "");
 const role = flag === "--remove" ? "member" : "moderator";
 const { rowsAffected } = await client.execute({ sql: "UPDATE users SET role = ? WHERE username = ? COLLATE NOCASE", args: [role, name] });
+if (rowsAffected && role === "moderator") {
+  // Moderators' ratings count toward public averages straight away (src/lib/trust-rule.ts)
+  await client.batch(
+    [
+      { sql: "UPDATE users SET trusted = 1 WHERE username = ? COLLATE NOCASE AND suspended_at IS NULL", args: [name] },
+      { sql: "UPDATE ratings SET counted = 1 WHERE user_id = (SELECT id FROM users WHERE username = ? COLLATE NOCASE AND trusted = 1)", args: [name] },
+      { sql: "UPDATE track_ratings SET counted = 1 WHERE user_id = (SELECT id FROM users WHERE username = ? COLLATE NOCASE AND trusted = 1)", args: [name] },
+    ],
+    "write",
+  ).catch(() => undefined); // a database from before trust: the app sets it on next start
+}
 client.close();
 if (!rowsAffected) {
   console.error(`No member called @${name}. They need to sign up first.`);

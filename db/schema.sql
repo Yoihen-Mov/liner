@@ -208,6 +208,20 @@ CREATE TABLE IF NOT EXISTS reports (
 CREATE INDEX IF NOT EXISTS reports_open ON reports(status, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS reports_once ON reports(reporter_id, target_type, target_id) WHERE status = 'open';
 
+-- Sudden waves of ratings on one album from new accounts, flagged for a moderator (src/lib/trust.ts)
+CREATE TABLE IF NOT EXISTS rating_flags (
+  id          INTEGER PRIMARY KEY,
+  album_id    TEXT NOT NULL REFERENCES albums(id),
+  summary     TEXT NOT NULL,            -- what was seen, in words, for the moderator
+  user_ids    TEXT NOT NULL DEFAULT '', -- the newer accounts involved, comma-separated
+  status      TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'excluded', 'dismissed')),
+  resolved_by INTEGER REFERENCES users(id),
+  resolved_at TEXT,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS rating_flags_album ON rating_flags(album_id, created_at);
+CREATE INDEX IF NOT EXISTS rating_flags_status ON rating_flags(status, created_at);
+
 -- ---------- Notifications ----------
 CREATE TABLE IF NOT EXISTS notifications (
   id         INTEGER PRIMARY KEY,

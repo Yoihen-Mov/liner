@@ -73,13 +73,14 @@ export const getTracks = (id: string) =>
     id,
   );
 
+/** Public numbers count only established members' ratings (`counted`, see src/lib/trust.ts). */
 export async function albumStats(id: string) {
   const [rows, likes, listeners] = await Promise.all([
     all<{ rating: number; n: number }>(
-      "SELECT rating, COUNT(*) AS n FROM ratings WHERE album_id = ? AND rating IS NOT NULL GROUP BY rating",
+      "SELECT rating, COUNT(*) AS n FROM ratings WHERE album_id = ? AND rating IS NOT NULL AND counted = 1 GROUP BY rating",
       id,
     ),
-    countOf("SELECT COUNT(*) AS n FROM ratings WHERE album_id = ? AND liked = 1", id),
+    countOf("SELECT COUNT(*) AS n FROM ratings WHERE album_id = ? AND liked = 1 AND counted = 1", id),
     countOf("SELECT COUNT(DISTINCT user_id) AS n FROM logs WHERE album_id = ?", id),
   ]);
   const histogram = Array<number>(10).fill(0);
@@ -129,12 +130,49 @@ export async function friendsAverage(albumId: string, userId: number): Promise<{
   return row && row.count > 0 && row.avg !== null ? { avg: row.avg, count: row.count } : null;
 }
 
-export const albumReviews = (albumId: string, meId: number) =>
-  all<Activity>(
-    `SELECT ${ACTIVITY} WHERE l.album_id = ? AND ${LISTED_REVIEW} AND ${VISIBLE}
-      ORDER BY like_count DESC, l.created_at DESC LIMIT 20`,
-    meId, albumId, meId,
+export type AlbumReviews = {
+  /** Full reviews from people the viewer follows, best first. */
+  following: Activity[];
+  /** Everyone else's full reviews, best first. */
+  everyone: Activity[];
+  /** One-liners, shown collapsed so they can't bury the reviews. */
+  quick: Activity[];
+};
+
+/** Under this length, on one line, a review is a quick take. */
+const QUICK_TAKE_CHARS = 140;
+
+/**
+ * An album's reviews, ranked so substance wins over one-liners chasing likes (AOTY's problem):
+ * people the viewer follows first; then a blend of length (with diminishing returns) and likes,
+ * with likes fading over a couple of months so an early joke can't sit on top forever.
+ */
+export async function albumReviews(albumId: string, meId: number): Promise<AlbumReviews> {
+  const rows = await all<Activity & { followed: number }>(
+    `SELECT x.*, EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.followee_id = x.user_id) AS followed
+       FROM (SELECT ${ACTIVITY} WHERE l.album_id = ? AND ${LISTED_REVIEW} AND ${VISIBLE} ORDER BY l.created_at DESC LIMIT 100) x`,
+    meId, meId, albumId, meId,
   );
+  const now = Date.now();
+  const score = (r: Activity) => {
+    const days = Math.max(0, (now - Date.parse(`${r.created_at.replace(" ", "T")}Z`)) / 864e5) || 0;
+    const likes = Math.log2(1 + r.like_count) / Math.sqrt(1 + days / 45);
+    const substance = Math.min(1.5, Math.log10(1 + (r.review?.length ?? 0) / 80));
+    return likes + substance;
+  };
+  const isQuick = (r: Activity) => (r.review?.length ?? 0) < QUICK_TAKE_CHARS && !r.review?.includes("\n");
+  const ranked = rows.map((r) => ({ r, s: score(r) })).sort((a, b) => b.s - a.s);
+  const full = ranked.filter((x) => !isQuick(x.r));
+  return {
+    following: full.filter((x) => x.r.followed).map((x) => x.r).slice(0, 12),
+    everyone: full.filter((x) => !x.r.followed).map((x) => x.r).slice(0, 12),
+    quick: ranked
+      .filter((x) => isQuick(x.r))
+      .sort((a, b) => b.r.followed - a.r.followed || b.s - a.s)
+      .map((x) => x.r)
+      .slice(0, 20),
+  };
+}
 
 /* ---------- Artists ---------- */
 
@@ -147,8 +185,8 @@ export const getArtist = (id: string) =>
 export const artistAlbums = (id: string) =>
   all<AlbumCard & { secondary_types: string; avg: number | null; count: number }>(
     `SELECT ${CARD}, a.secondary_types,
-            (SELECT AVG(rating) / 2.0 FROM ratings r WHERE r.album_id = a.id AND r.rating IS NOT NULL) AS avg,
-            (SELECT COUNT(*) FROM ratings r WHERE r.album_id = a.id AND r.rating IS NOT NULL) AS count
+            (SELECT AVG(rating) / 2.0 FROM ratings r WHERE r.album_id = a.id AND r.rating IS NOT NULL AND r.counted = 1) AS avg,
+            (SELECT COUNT(*) FROM ratings r WHERE r.album_id = a.id AND r.rating IS NOT NULL AND r.counted = 1) AS count
        FROM albums a WHERE a.artist_id = ?
       ORDER BY CASE WHEN a.first_release_date = '' THEN 1 ELSE 0 END, a.first_release_date DESC`,
     id,
@@ -160,7 +198,7 @@ export async function popularAlbums(limit = 12) {
   const q = (window: string) =>
     all<AlbumCard & { n: number; avg: number | null }>(
       `SELECT ${CARD}, COUNT(*) AS n,
-              (SELECT AVG(rating) / 2.0 FROM ratings r WHERE r.album_id = a.id AND r.rating IS NOT NULL) AS avg
+              (SELECT AVG(rating) / 2.0 FROM ratings r WHERE r.album_id = a.id AND r.rating IS NOT NULL AND r.counted = 1) AS avg
          FROM logs l JOIN albums a ON a.id = l.album_id
         WHERE l.created_at >= datetime('now', ?) AND l.imported = 0
         GROUP BY a.id ORDER BY n DESC, MAX(l.created_at) DESC LIMIT ?`,
@@ -173,8 +211,8 @@ export async function popularAlbums(limit = 12) {
 /** Bayesian-weighted so a handful of ratings can't top the chart. */
 export const highestRated = (limit = 12) =>
   all<AlbumCard & { avg: number; count: number }>(
-    `WITH s AS (SELECT album_id, AVG(rating) AS r, COUNT(*) AS v FROM ratings WHERE rating IS NOT NULL GROUP BY album_id),
-          c AS (SELECT AVG(rating) AS m FROM ratings WHERE rating IS NOT NULL)
+    `WITH s AS (SELECT album_id, AVG(rating) AS r, COUNT(*) AS v FROM ratings WHERE rating IS NOT NULL AND counted = 1 GROUP BY album_id),
+          c AS (SELECT AVG(rating) AS m FROM ratings WHERE rating IS NOT NULL AND counted = 1)
      SELECT ${CARD}, s.r / 2.0 AS avg, s.v AS count
        FROM s JOIN albums a ON a.id = s.album_id, c
       WHERE s.v >= 2
@@ -447,15 +485,18 @@ export const notificationsFor = (meId: number, limit = 60) =>
 
 /* ---------- Track ratings ---------- */
 
-export type TrackStat = { disc: number; position: number; avg: number; count: number; mine: number | null };
+/** `avg` is null when only the viewer (or members who don't count yet) rated the track. */
+export type TrackStat = { disc: number; position: number; avg: number | null; count: number; mine: number | null };
 
 /** Per-track averages (in stars) and the viewer's own track ratings for an album. */
 export const trackStats = (albumId: string, meId: number) =>
   all<TrackStat>(
-    `SELECT tr.disc, tr.position, AVG(tr.rating) / 2.0 AS avg, COUNT(*) AS count,
+    `SELECT tr.disc, tr.position,
+            AVG(CASE WHEN tr.counted = 1 THEN tr.rating END) / 2.0 AS avg,
+            COUNT(CASE WHEN tr.counted = 1 THEN 1 END) AS count,
             MAX(CASE WHEN tr.user_id = ? THEN tr.rating END) AS mine
-       FROM track_ratings tr JOIN users u ON u.id = tr.user_id
-      WHERE tr.album_id = ? AND u.suspended_at IS NULL
+       FROM track_ratings tr
+      WHERE tr.album_id = ?
       GROUP BY tr.disc, tr.position`,
     meId, albumId,
   );

@@ -18,16 +18,18 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   return albumMeta(id);
 }
 
-export default function AlbumPage({ params }: { params: Promise<{ id: string }> }) {
+type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ peek?: string }> };
+
+export default function AlbumPage({ params, searchParams }: Props) {
   return (
     <Suspense fallback={<PageSkeleton hero />}>
-      <AlbumContent params={params} />
+      <AlbumContent params={params} searchParams={searchParams} />
     </Suspense>
   );
 }
 
-async function AlbumContent({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
+async function AlbumContent({ params, searchParams }: Props) {
+  const [{ id }, { peek }] = await Promise.all([params, searchParams]);
   const me = await currentUser();
   let found = false;
   try {
@@ -49,18 +51,24 @@ async function AlbumContent({ params }: { params: Promise<{ id: string }> }) {
     albumReviews(id, me?.id ?? 0),
     me ? myListsFor(me.id, id) : [],
   ]);
+  // "Rate before you peek": until they've logged it, the member sees no scores or reviews unless they ask
+  const hidden = !!me?.blind_ratings && !mine?.logs && peek !== "1";
+  const reviewCount = reviews.following.length + reviews.everyone.length + reviews.quick.length;
   const trackMap = new Map(tstats.map((s) => [`${s.disc}-${s.position}`, s]));
   // Standout tracks: the three best-rated with at least two ratings and four stars or more
   const standouts = new Set(
     tstats
-      .filter((s) => s.count >= 2 && s.avg >= 4)
-      .sort((a, b) => b.avg - a.avg || b.count - a.count)
+      .filter((s) => !hidden && s.count >= 2 && (s.avg ?? 0) >= 4)
+      .sort((a, b) => (b.avg ?? 0) - (a.avg ?? 0) || b.count - a.count)
       .slice(0, 3)
       .map((s) => `${s.disc}-${s.position}`),
   );
   const trackNote = (key: string) => {
     const s = trackMap.get(key);
-    return s ? `★ ${s.avg.toFixed(1)}${s.mine ? ` · you ${starText(s.mine)}` : ""}` : "";
+    if (!s) return "";
+    const others = s.avg !== null && !hidden ? `★ ${s.avg.toFixed(1)}` : "";
+    const yours = s.mine ? `you ${starText(s.mine)}` : "";
+    return [others, yours].filter(Boolean).join(" · ");
   };
   const totalMs = tracks.reduce((s, t) => s + (t.length_ms ?? 0), 0);
   const discs = [...new Set(tracks.map((t) => t.disc))];
@@ -97,6 +105,15 @@ async function AlbumContent({ params }: { params: Promise<{ id: string }> }) {
             )}
           </div>
 
+          {hidden ? (
+            <div className="peek-note">
+              <div className="score-label">Rate before you peek</div>
+              <p className="soft small" style={{ margin: "6px 0 0" }}>
+                Scores, friends’ ratings and reviews stay hidden until you’ve logged this, so your rating is yours.{" "}
+                <Link className="muted-link" href={`/album/${id}?peek=1`} style={{ color: "var(--text)" }}>Show them anyway</Link>
+              </p>
+            </div>
+          ) : (
           <div className="scores">
             {me ? (
               <div className="score-block">
@@ -140,6 +157,7 @@ async function AlbumContent({ params }: { params: Promise<{ id: string }> }) {
               </div>
             </div>
           </div>
+          )}
 
           <div className="album-actions">
             <LogButton target={target} signedIn={!!me} />
@@ -163,7 +181,7 @@ async function AlbumContent({ params }: { params: Promise<{ id: string }> }) {
 
       <div className="two-col">
         <div className="stack">
-          {friends.length ? (
+          {friends.length && !hidden ? (
             <Section title="Friends who rated it">
               <div className="friends">
                 {friends.map((f) => (
@@ -180,12 +198,44 @@ async function AlbumContent({ params }: { params: Promise<{ id: string }> }) {
           ) : null}
 
           <Section title="Reviews">
-            {reviews.length ? (
-              <div className="divided">
-                {reviews.map((r) => (
-                  <ActivityCard key={r.log_id} a={r} signedIn={!!me} meId={me?.id} showAlbum={false} />
-                ))}
-              </div>
+            {hidden ? (
+              <p className="soft small" style={{ margin: 0 }}>
+                {reviewCount ? `${plural(reviewCount, "review")} waiting for after you’ve logged it.` : "No reviews yet."}
+              </p>
+            ) : reviewCount ? (
+              <>
+                {reviews.following.length ? (
+                  <>
+                    <div className="review-group">From people you follow</div>
+                    <div className="divided">
+                      {reviews.following.map((r) => (
+                        <ActivityCard key={r.log_id} a={r} signedIn={!!me} meId={me?.id} showAlbum={false} />
+                      ))}
+                    </div>
+                  </>
+                ) : null}
+                {reviews.everyone.length ? (
+                  <>
+                    {reviews.following.length ? <div className="review-group">From everyone</div> : null}
+                    <div className="divided">
+                      {reviews.everyone.map((r) => (
+                        <ActivityCard key={r.log_id} a={r} signedIn={!!me} meId={me?.id} showAlbum={false} />
+                      ))}
+                    </div>
+                  </>
+                ) : null}
+                {reviews.quick.length ? (
+                  // One-liners sit folded away, so they can't bury the reviews people took time over
+                  <details className="quick-takes" open={!reviews.following.length && !reviews.everyone.length}>
+                    <summary>Quick takes · {reviews.quick.length}</summary>
+                    <div className="divided">
+                      {reviews.quick.map((r) => (
+                        <ActivityCard key={r.log_id} a={r} signedIn={!!me} meId={me?.id} showAlbum={false} />
+                      ))}
+                    </div>
+                  </details>
+                ) : null}
+              </>
             ) : (
               <Empty title="No reviews yet">
                 <p style={{ margin: 0 }}>Log it and add a few words to write the first one.</p>

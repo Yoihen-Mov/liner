@@ -66,6 +66,7 @@ Every push to `main` deploys again. Good to know:
 | Year in Liner | `/u/[username]/year/[year]`: album of the year, top five, top artist, genre and busiest month, how your ratings compare with everyone’s, and your closest taste match, with a story-sized share card. |
 | Lists and queue | Ranked or unranked lists, add/remove from album pages; listen-later queue with “open in” links for Spotify, Apple Music, YouTube Music, Bandcamp and Tidal. |
 | Discover | Popular this week, highest rated (Bayesian-weighted), fresh reviews, lists, recent releases. |
+| Honest scores | Public averages count a member’s ratings once their account is 2 days old with 3 logs (moderators at once); a sudden wave of ratings on one album from accounts under a month old is flagged in the moderator queue, where a moderator can stop those accounts counting, with undo (`src/lib/trust.ts`). Album reviews rank people you follow first, then substance plus likes that fade with age, with one-liners folded into Quick takes. “Rate before you peek” in Settings hides an album’s scores and reviews until you’ve logged it. |
 | Trust and safety | “…” menu on every review, comment, list and profile: report, mute, block. Moderator queue at `/mod` (oldest first, flags anything open past 24 hours) with hide, suspend, dismiss and undo. Privacy settings and community guidelines. |
 | Share cards | Story-sized (1080×1920) PNG of any rating or review at `/review/[id]/card`, with a share dialog that opens the phone’s share sheet for Instagram and TikTok stories. |
 
@@ -84,4 +85,4 @@ Every push to `main` deploys again. Good to know:
 
 ## Not built yet
 
-Every P0 requirement in the PRD is built, plus P1 track ratings, imports, notifications and taste match. Still open: limiting deeper stats and the full Year in Liner to Liner Pro, rating-manipulation detection (T2), the weekly email digest, Liner Pro billing, and the iOS app. Imports run inside the web server process, so a serverless host (Vercel, Netlify) would need a job queue instead; Render's long-running server is the right shape for now.
+Every P0 requirement in the PRD is built, plus P1 track ratings, imports, notifications and taste match. Still open: limiting deeper stats and the full Year in Liner to Liner Pro, the weekly email digest, Liner Pro billing, and the iOS app. Imports run inside the web server process, so a serverless host (Vercel, Netlify) would need a job queue instead; Render's long-running server is the right shape for now.

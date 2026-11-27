@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { RESPONSE_HOURS } from "@/lib/safety";
+import { TRUST_DAYS, TRUST_LOGS } from "@/lib/trust-rule";
 
 export const metadata: Metadata = { title: "Community guidelines" };
 
@@ -35,6 +36,12 @@ export default function GuidelinesPage() {
         Every report is read by a person within {RESPONSE_HOURS} hours. Reports are private. If something breaks these rules, a
         moderator hides it, and repeated or serious breaks lead to suspension. Hidden reviews keep their rating and diary entry, so
         nobody loses their history over one post.
+      </p>
+      <h2 className="section-title" style={{ marginTop: 40 }}>How averages stay honest</h2>
+      <p className="soft">
+        Your ratings always show on your profile and to people who follow you. They start counting toward an album’s public
+        average once your account is {TRUST_DAYS} days old and you’ve logged {TRUST_LOGS} albums, so a batch of new accounts
+        can’t swing a score. When an album suddenly gets a wave of ratings from new accounts, a moderator takes a look.
       </p>
     </div>
   );

@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { createClient, type Client, type InValue, type ResultSet, type Transaction } from "@libsql/client";
+import { trustedSql } from "./trust-rule";
 
 // The schema ships with the code; the data lives in Turso in production, or a local file in development
 const DB_DIR = path.join(process.cwd(), "db");
@@ -34,10 +35,30 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["artists", "listens", "INTEGER NOT NULL DEFAULT 0"],
   ["artists", "preloaded_at", "TEXT"],
   ["albums", "listens", "INTEGER NOT NULL DEFAULT 0"],
+  // Whose ratings count toward public averages (src/lib/trust-rule.ts), and each rating's standing
+  ["users", "trusted", "INTEGER NOT NULL DEFAULT 0"],
+  ["users", "trust_revoked", "INTEGER NOT NULL DEFAULT 0"],
+  ["ratings", "counted", "INTEGER NOT NULL DEFAULT 0"],
+  ["track_ratings", "counted", "INTEGER NOT NULL DEFAULT 0"],
+  // "Rate before you peek": hide an album's scores and reviews until you've logged it
+  ["users", "blind_ratings", "INTEGER NOT NULL DEFAULT 0"],
 ];
 
 /** Indexes on added columns, which schema.sql can't create before the columns exist. */
 const ADDED_INDEXES = ["CREATE INDEX IF NOT EXISTS users_email ON users(email)"];
+
+/** One-time data updates, each run once per database and recorded in meta. */
+const DATA_MIGRATIONS: { key: string; statements: string[] }[] = [
+  {
+    // Decide who counts for everyone already here, then mark their ratings to match
+    key: "trust_v1",
+    statements: [
+      `UPDATE users SET trusted = CASE WHEN ${trustedSql("users")} THEN 1 ELSE 0 END`,
+      "UPDATE ratings SET counted = (SELECT trusted FROM users u WHERE u.id = ratings.user_id)",
+      "UPDATE track_ratings SET counted = (SELECT trusted FROM users u WHERE u.id = track_ratings.user_id)",
+    ],
+  },
+];
 
 async function prepare(db: Client) {
   if (!isRemote()) await db.execute("PRAGMA journal_mode = WAL");
@@ -47,6 +68,11 @@ async function prepare(db: Client) {
     if (!cols.rows.some((c) => c.name === column)) await db.execute(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   }
   for (const sql of ADDED_INDEXES) await db.execute(sql);
+  for (const m of DATA_MIGRATIONS) {
+    const done = await db.execute({ sql: "SELECT 1 FROM meta WHERE key = ?", args: [m.key] });
+    if (done.rows.length) continue;
+    await db.batch([...m.statements, { sql: "INSERT INTO meta (key, value) VALUES (?, datetime('now'))", args: [m.key] }], "write");
+  }
 }
 
 declare global {

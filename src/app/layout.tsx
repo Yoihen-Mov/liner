@@ -7,6 +7,7 @@ import { AppProviders } from "@/components/AppProviders";
 import { LogTrigger, MobileTabBar, NavLinks, SearchTrigger, UserMenu } from "@/components/Controls";
 import { currentUser } from "@/lib/auth";
 import { openReportCount } from "@/lib/moderation";
+import { openRatingFlagCount } from "@/lib/trust";
 import { unreadCount } from "@/lib/queries";
 import { SITE_URL } from "@/lib/site";
 
@@ -49,7 +50,7 @@ async function NavUser() {
       </>
     );
   }
-  const [unread, openReports] = await Promise.all([unreadCount(me.id), me.role === "moderator" ? openReportCount() : undefined]);
+  const [unread, openReports] = await Promise.all([unreadCount(me.id), me.role === "moderator" ? Promise.all([openReportCount(), openRatingFlagCount()]).then(([r, f]) => r + f) : undefined]);
   return (
     <>
       <LogTrigger />

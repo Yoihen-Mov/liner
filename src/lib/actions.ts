@@ -10,6 +10,7 @@ import { ensureAlbum, ensureAlbumQuick } from "./musicbrainz";
 import { MAX_IMPORT_ITEMS, createImport, hasActiveImport, lastfmItems, runImport, type ImportItemInput } from "./imports";
 import { mailProvider, resetEmail, sendMail } from "./mail";
 import { RESET_MINUTES, canSendReset, clearResets, consumeResetToken, createResetToken } from "./resets";
+import { checkRatingBurst, flagMembers, refreshTrust } from "./trust";
 import { SITE_URL } from "./site";
 
 /** `ok` carries a confirmation for forms that stay on the page. */
@@ -186,12 +187,15 @@ export async function saveLog(input: LogInput): Promise<{ ok: true; logId: numbe
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
       me.id, input.albumId, input.listenedOn, rating, input.liked ? 1 : 0, review || null, input.relisten ? 1 : 0,
     );
-    // Latest opinion wins: keep the previous rating if this log has none
+    // Latest opinion wins: keep the previous rating if this log has none. `counted` follows the
+    // member's standing, so a brand-new account's rating doesn't move the public average yet
     await run(
-      `INSERT INTO ratings (user_id, album_id, rating, liked, updated_at) VALUES (?, ?, ?, ?, datetime('now'))
+      `INSERT INTO ratings (user_id, album_id, rating, liked, updated_at, counted)
+       VALUES (?, ?, ?, ?, datetime('now'), (SELECT trusted FROM users WHERE id = ?))
        ON CONFLICT(user_id, album_id) DO UPDATE SET
-         rating = COALESCE(excluded.rating, ratings.rating), liked = excluded.liked, updated_at = excluded.updated_at`,
-      me.id, input.albumId, rating, input.liked ? 1 : 0,
+         rating = COALESCE(excluded.rating, ratings.rating), liked = excluded.liked, updated_at = excluded.updated_at,
+         counted = excluded.counted`,
+      me.id, input.albumId, rating, input.liked ? 1 : 0, me.id,
     );
     await run("DELETE FROM queue WHERE user_id = ? AND album_id = ?", me.id, input.albumId);
     const tracks = (input.trackRatings ?? [])
@@ -202,18 +206,22 @@ export async function saveLog(input: LogInput): Promise<{ ok: true; logId: numbe
     for (let i = 0; i < tracks.length; i += 100) {
       const chunk = tracks.slice(i, i + 100);
       await run(
-        `INSERT INTO track_ratings (user_id, album_id, disc, position, rating)
-         SELECT ?, t.album_id, t.disc, t.position, v.column3
+        `INSERT INTO track_ratings (user_id, album_id, disc, position, rating, counted)
+         SELECT ?, t.album_id, t.disc, t.position, v.column3, (SELECT trusted FROM users WHERE id = ?)
            FROM (VALUES ${chunk.map(() => "(?, ?, ?)").join(", ")}) v
            JOIN tracks t ON t.album_id = ? AND t.disc = v.column1 AND t.position = v.column2
           WHERE true
-         ON CONFLICT(user_id, album_id, disc, position) DO UPDATE SET rating = excluded.rating, updated_at = datetime('now')`,
-        me.id, ...chunk.flatMap((t): Param[] => [t.disc, t.position, t.rating]), input.albumId,
+         ON CONFLICT(user_id, album_id, disc, position) DO UPDATE SET
+           rating = excluded.rating, updated_at = datetime('now'), counted = excluded.counted`,
+        me.id, me.id, ...chunk.flatMap((t): Param[] => [t.disc, t.position, t.rating]), input.albumId,
       );
     }
     return Number(res.lastInsertRowid);
   });
 
+  // A newer account may have just become established; once it has, this check is skipped
+  if (!me.trusted) await refreshTrust(me.id);
+  if (rating !== null) after(() => checkRatingBurst(input.albumId).catch((e) => console.error("Rating burst check failed", e)));
   refresh();
   return { ok: true, logId };
 }
@@ -461,6 +469,7 @@ export async function moderate(targetType: TargetType, targetId: number, action:
     if (action === "suspend" && target.author) {
       await run("UPDATE users SET suspended_at = datetime('now') WHERE id = ? AND role <> 'moderator'", target.author.id);
       await run("DELETE FROM sessions WHERE user_id = ?", target.author.id);
+      await refreshTrust(target.author.id); // a suspended member's ratings leave the public averages
     }
     const resolution = { hide: "Content hidden", suspend: "Member suspended", dismiss: "No violation" }[action];
     await run(
@@ -479,7 +488,47 @@ export async function restore(targetType: TargetType, targetId: number) {
   if (!target) return;
   const table = { review: "logs", comment: "comments", list: "lists" }[targetType as "review" | "comment" | "list"];
   if (table) await run(`UPDATE ${table} SET hidden_at = NULL WHERE id = ?`, targetId);
-  if (target.author) await run("UPDATE users SET suspended_at = NULL WHERE id = ?", target.author.id);
+  if (target.author) {
+    await run("UPDATE users SET suspended_at = NULL WHERE id = ?", target.author.id);
+    await refreshTrust(target.author.id);
+  }
+  refresh();
+}
+
+/**
+ * A moderator's answer to a rating-burst flag: stop counting the newer accounts involved (all
+ * their ratings leave the public averages, though they still show on their profiles), or leave it.
+ */
+export async function resolveRatingFlag(flagId: number, decision: "exclude" | "dismiss") {
+  const mod = await requireModerator();
+  if (decision === "exclude") {
+    for (const id of await flagMembers(flagId)) {
+      await run("UPDATE users SET trust_revoked = 1 WHERE id = ? AND role <> 'moderator'", id);
+      await refreshTrust(id);
+    }
+  }
+  await run(
+    "UPDATE rating_flags SET status = ?, resolved_by = ?, resolved_at = datetime('now') WHERE id = ? AND status = 'open'",
+    decision === "exclude" ? "excluded" : "dismissed", mod.id, flagId,
+  );
+  refresh();
+}
+
+/** Undo "stop counting": those accounts count again once they're established. */
+export async function undoRatingFlag(flagId: number) {
+  const mod = await requireModerator();
+  for (const id of await flagMembers(flagId)) {
+    await run("UPDATE users SET trust_revoked = 0 WHERE id = ?", id);
+    await refreshTrust(id);
+  }
+  await run("UPDATE rating_flags SET status = 'dismissed', resolved_by = ?, resolved_at = datetime('now') WHERE id = ?", mod.id, flagId);
+  refresh();
+}
+
+/** Turns "Rate before you peek" on or off. */
+export async function setBlindRatings(on: boolean) {
+  const me = await requireUser();
+  await run("UPDATE users SET blind_ratings = ? WHERE id = ?", on ? 1 : 0, me.id);
   refresh();
 }
 

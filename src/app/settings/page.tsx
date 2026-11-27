@@ -3,6 +3,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { accountEmail, currentUser } from "@/lib/auth";
+import { setBlindRatings } from "@/lib/actions";
 import { blockedMembers, mutedMembers, type Member } from "@/lib/queries";
 import { Avatar } from "@/components/Avatar";
 import { PageSkeleton, Section } from "@/components/Blocks";
@@ -51,6 +52,16 @@ async function Settings() {
           Your listen-later queue is always private. You can <Link href="/import" className="muted-link" style={{ color: "var(--text)" }}>import your listening history</Link> any time. Read the <Link href="/guidelines" className="muted-link" style={{ color: "var(--text)" }}>community guidelines</Link>.
         </p>
       </header>
+      <Section title="Rate before you peek">
+        <p className="soft small" style={{ margin: "0 0 14px" }}>
+          Hides an album’s scores, friends’ ratings and reviews until you’ve logged it, so other people’s opinions can’t nudge yours.
+          You can still choose to see them on any album.
+        </p>
+        <form action={setBlindRatings.bind(null, !me.blind_ratings)} className="row" style={{ gap: 14 }}>
+          <span className={`chip${me.blind_ratings ? " pill-accent" : ""}`}>{me.blind_ratings ? "On" : "Off"}</span>
+          <button className="btn">{me.blind_ratings ? "Turn off" : "Turn on"}</button>
+        </form>
+      </Section>
       <Section title="Email">
         <p className="soft small" style={{ margin: "0 0 14px" }}>
           {email

@@ -75,8 +75,9 @@ export async function runImport(id: number): Promise<void> {
           // An imported rating never overrides an opinion the member already gave on Liner
           if (item.rating) {
             await run(
-              "INSERT INTO ratings (user_id, album_id, rating, liked) VALUES (?, ?, ?, 0) ON CONFLICT(user_id, album_id) DO NOTHING",
-              job.user_id, albumId, item.rating,
+              `INSERT INTO ratings (user_id, album_id, rating, liked, counted)
+               VALUES (?, ?, ?, 0, (SELECT trusted FROM users WHERE id = ?)) ON CONFLICT(user_id, album_id) DO NOTHING`,
+              job.user_id, albumId, item.rating, job.user_id,
             );
           }
         }

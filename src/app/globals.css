@@ -257,6 +257,21 @@ aside .section-title { font-size: 21px; }
 .scores { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 20px 56px; margin-top: 24px; }
 .score-block { display: flex; flex-direction: column; gap: 8px; }
 .score-label { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-faint); }
+/* "Rate before you peek": stands where the scores would be */
+.peek-note { margin-top: 24px; max-width: 460px; padding: 12px 0 12px 16px; border-left: 4px solid var(--accent); }
+
+/* Album reviews: who they're from, and one-liners folded away */
+.review-group { margin: 6px 0 2px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-faint); }
+.review-group + .divided { margin-bottom: 18px; }
+.quick-takes { margin-top: 14px; border-top: 2px solid var(--text); }
+.quick-takes > summary {
+  display: flex; align-items: center; gap: 10px; padding: 14px 0; cursor: pointer; list-style: none;
+  font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-soft);
+}
+.quick-takes > summary::-webkit-details-marker { display: none; }
+.quick-takes > summary::before { content: "+"; font-family: var(--mono); font-size: 15px; color: var(--accent-text); }
+.quick-takes[open] > summary::before { content: "−"; }
+.quick-takes > summary:hover { color: var(--text); }
 .score-num-hot { color: var(--accent-text); }
 .score-num-sm { font-size: 36px; }
 .score-hist { width: 180px; margin-left: 12px; }

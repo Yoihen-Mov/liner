@@ -106,6 +106,8 @@ export function LogSheet({
             {liked ? "Liked" : "Like"}
           </button>
         </div>
+        {/* One rating per album across all its editions, so it should be about the music (Discogs' averages mix in pressings) */}
+        <p className="faint small" style={{ margin: "-10px 0 0" }}>Rate the music itself, not the edition, pressing or packaging.</p>
 
         <div className="sheet-row">
           <label className="label" htmlFor="log-date">Listened on</label>

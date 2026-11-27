@@ -148,7 +148,7 @@ export async function generosity(s: Scope): Promise<{ diff: number; albums: numb
   const row = await get<{ diff: number | null; albums: number }>(
     `SELECT AVG(mine.r - others.r) / 2.0 AS diff, COUNT(*) AS albums FROM
        (SELECT l.album_id, AVG(l.rating) AS r FROM logs l WHERE ${where} AND l.rating IS NOT NULL GROUP BY l.album_id) mine
-       JOIN (SELECT album_id, AVG(rating) AS r FROM ratings WHERE user_id <> ? AND rating IS NOT NULL GROUP BY album_id) others
+       JOIN (SELECT album_id, AVG(rating) AS r FROM ratings WHERE user_id <> ? AND rating IS NOT NULL AND counted = 1 GROUP BY album_id) others
          ON others.album_id = mine.album_id`,
     ...p, s.userId,
   );

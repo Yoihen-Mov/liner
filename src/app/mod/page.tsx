@@ -7,6 +7,8 @@ import { RESPONSE_HOURS, reportQueue, reportTarget, resolvedReports } from "@/li
 import { Empty, PageSkeleton, Section } from "@/components/Blocks";
 import { ModActions, RestoreButton } from "@/components/Safety";
 import { plural, timeAgo } from "@/lib/format";
+import { openRatingFlags, resolvedRatingFlags, type RatingFlag } from "@/lib/trust";
+import { resolveRatingFlag, undoRatingFlag } from "@/lib/actions";
 
 export const metadata: Metadata = { title: "Moderation" };
 
@@ -23,7 +25,7 @@ export default function ModerationPage() {
 async function Moderation() {
   const me = await currentUser();
   if (!me || me.role !== "moderator") notFound();
-  const [queue, resolved] = await Promise.all([reportQueue(), resolvedReports(15)]);
+  const [queue, resolved, flags, pastFlags] = await Promise.all([reportQueue(), resolvedReports(15), openRatingFlags(), resolvedRatingFlags(8)]);
   const resolvedTargets = await Promise.all(resolved.map((r) => reportTarget(r.target_type, r.target_id)));
   const overdue = queue.filter((q) => q.hours_open >= RESPONSE_HOURS).length;
 
@@ -37,6 +39,20 @@ async function Moderation() {
           {overdue ? <span className="chip pill-accent" style={{ marginLeft: 10 }}>{overdue} overdue</span> : null}
         </p>
       </header>
+
+      {flags.length ? (
+        <Section title={`Rating patterns · ${flags.length}`}>
+          <p className="soft small" style={{ margin: "0 0 12px" }}>
+            Albums that suddenly got most of a day’s ratings from accounts under a month old. Stopping those accounts from counting
+            takes all their ratings out of public averages; their profiles and diaries are untouched. You can undo it.
+          </p>
+          <div className="stack" style={{ gap: 16 }}>
+            {flags.map((f) => (
+              <FlagCard key={f.id} flag={f} />
+            ))}
+          </div>
+        </Section>
+      ) : null}
 
       {queue.length ? (
         <div className="stack" style={{ gap: 16 }}>
@@ -118,6 +134,60 @@ async function Moderation() {
           </div>
         </Section>
       ) : null}
+
+      {pastFlags.length ? (
+        <Section title="Rating patterns, resolved">
+          <div className="divided">
+            {pastFlags.map((f) => (
+              <div key={f.id} className="row" style={{ padding: "12px 0", gap: 12, flexWrap: "wrap" }}>
+                <span className="chip">{f.status === "excluded" ? "Not counted" : "Left as is"}</span>
+                <span style={{ flex: 1, minWidth: 200 }}>
+                  <Link href={`/album/${f.album_id}`} className="muted-link">{f.title}</Link>
+                  <span className="faint small"> · {plural(f.members.length, "account")} · by @{f.moderator ?? "unknown"}, {f.resolved_at ? timeAgo(f.resolved_at) : ""}</span>
+                </span>
+                {f.status === "excluded" ? (
+                  <form action={undoRatingFlag.bind(null, f.id)}>
+                    <button className="btn btn-sm">Count them again</button>
+                  </form>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        </Section>
+      ) : null}
     </div>
+  );
+}
+
+/** One flagged album: what was seen, which accounts, and the two answers. */
+function FlagCard({ flag }: { flag: RatingFlag }) {
+  return (
+    <article className="card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+        <span className="chip pill-accent">Rating burst</span>
+        <Link href={`/album/${flag.album_id}`} className="muted-link" style={{ fontWeight: 700 }}>{flag.title}</Link>
+        <span className="faint small">{flag.artist_credit} · flagged {timeAgo(flag.created_at)}</span>
+      </div>
+      <p style={{ margin: 0 }}>{flag.summary}</p>
+      {flag.members.length ? (
+        <p className="soft small" style={{ margin: 0 }}>
+          Accounts:{" "}
+          {flag.members.map((m, i) => (
+            <span key={m.username}>
+              {i ? ", " : ""}
+              <Link href={`/u/${m.username}`} className="muted-link">@{m.username}</Link>
+            </span>
+          ))}
+        </p>
+      ) : null}
+      <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+        <form action={resolveRatingFlag.bind(null, flag.id, "exclude")}>
+          <button className="btn btn-primary btn-sm">Stop counting these accounts</button>
+        </form>
+        <form action={resolveRatingFlag.bind(null, flag.id, "dismiss")}>
+          <button className="btn btn-sm">Looks genuine</button>
+        </form>
+      </div>
+    </article>
   );
 }
