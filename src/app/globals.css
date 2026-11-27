@@ -378,6 +378,10 @@ aside .section-title { font-size: 21px; }
 .palette-item .t { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .palette-item .s { font-size: 13px; color: var(--text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .palette-hint { padding: 18px; text-align: center; color: var(--text-faint); font-size: 14px; }
+/* "Search all of MusicBrainz": a quieter last row, for when the instant answer isn't it */
+.palette-more .t { font-size: 14px; color: var(--text-soft); }
+.palette-more-icon { width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border: 1.5px dashed var(--line-strong); color: var(--text-faint); }
+.palette-more[aria-selected="true"] .t { color: var(--text); }
 .palette-foot { display: flex; gap: 16px; padding: 10px 18px; border-top: 1px solid var(--line); font-size: 12px; color: var(--text-faint); }
 
 .popover {

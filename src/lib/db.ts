@@ -45,7 +45,12 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
 ];
 
 /** Indexes on added columns, which schema.sql can't create before the columns exist. */
-const ADDED_INDEXES = ["CREATE INDEX IF NOT EXISTS users_email ON users(email)"];
+const ADDED_INDEXES = [
+  "CREATE INDEX IF NOT EXISTS users_email ON users(email)",
+  // The browser's popular-music index reads the most played first and stops, instead of sorting every row
+  "CREATE INDEX IF NOT EXISTS albums_listens ON albums(listens)",
+  "CREATE INDEX IF NOT EXISTS artists_listens ON artists(listens)",
+];
 
 /** One-time data updates, each run once per database and recorded in meta. */
 const DATA_MIGRATIONS: { key: string; statements: string[] }[] = [

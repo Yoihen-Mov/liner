@@ -1,116 +1,33 @@
 import "server-only";
-import { searchArtists, searchReleaseGroups, type CatalogHit, type MbArtistHit } from "./musicbrainz";
-import { albumPopularity, artistPopularity, topAlbumsForArtist, type Popularity } from "./listenbrainz";
+import { searchArtists, searchReleaseGroups } from "./musicbrainz";
+import { albumPopularity, artistPopularity, topAlbumsForArtist } from "./listenbrainz";
 import { prefixRange } from "./catalog-index";
 import { albumTier, matchTier, normalize } from "./match";
+import {
+  EMPTY_RESULTS,
+  assemble,
+  leadOf,
+  rankAlbums,
+  rankArtists,
+  toAlbumHit,
+  type AlbumCandidate,
+  type AlbumHit,
+  type ArtistCandidate,
+  type CatalogResults,
+} from "./rank";
 import { all } from "./db";
 
+export type { AlbumHit, ArtistHit, CatalogResults } from "./rank";
+
 /**
- * Search for the search box, in two steps that rank the same way:
+ * The server's side of search (the browser answers most typing itself from the popular-music
+ * index; see src/lib/browser-search.ts). Two steps that rank the same way (src/lib/rank.ts):
  *
- * - searchLiner: Liner's own catalog through its word index, in milliseconds. The catalog is
- *   pre-loaded with the most played artists and their main albums (src/lib/preload.ts), so most
- *   searches are answered here.
+ * - searchLiner: Liner's own catalog through its word index, a few hundred rows read at most.
  * - searchCatalog: the rest of MusicBrainz, for anything Liner doesn't have yet. MusicBrainz
  *   matches text but knows nothing about popularity ("tyler" brings back a page of obscure
  *   Tylers), so its candidates are re-ranked with ListenBrainz play counts.
- *
- * Ranking: how well the name matches what was typed (whole name, start of the name, start of a
- * word), plus how much it's played, plus how often it's logged on Liner.
  */
-
-export type ArtistHit = { id: string; name: string; sub: string };
-export type AlbumHit = { id: string; title: string; artist: string; year: string; type: string };
-export type CatalogResults = {
-  artists: ArtistHit[];
-  /** The best-matching artist's most played albums, when the search looks like it's for that artist. */
-  artistAlbums: { artist: ArtistHit; albums: AlbumHit[] } | null;
-  albums: AlbumHit[];
-  /** Which section answers the search best, so the search box shows it first. */
-  lead: "artists" | "albums";
-};
-
-const EMPTY: CatalogResults = { artists: [], artistAlbums: null, albums: [], lead: "albums" };
-
-type ArtistCandidate = MbArtistHit & { listens?: number };
-type AlbumCandidate = CatalogHit & { listens?: number; logs?: number };
-
-const TIER_WEIGHT = 0.9;
-// An artist's plays add up across all their records, so an artist needs a clear lead to go first
-const ARTIST_HANDICAP = 0.6;
-const MINOR_TYPES = new Set(["Live", "Compilation", "Remix", "DJ-mix", "Demo", "Interview", "Spokenword", "Audiobook"]);
-
-/**
- * Plays on a log scale: a few hundred ≈ 2, an artist everyone knows ≈ 6–7. Uses ListenBrainz's
- * live numbers when there are some, otherwise the play count saved by the pre-load.
- */
-function fame(p: Popularity | undefined, savedListens = 0) {
-  const live = p && (p.listens || p.users) ? 0.5 * Math.log10(p.listens + 1) + 0.5 * Math.log10(p.users + 1) : 0;
-  // Saved counts are plays only; about 60 plays per listener puts them on the same scale
-  const saved = savedListens ? Math.max(0, Math.log10(savedListens + 1) - 0.9) : 0;
-  return Math.max(live, saved);
-}
-
-function rankArtists(found: ArtistCandidate[], q: string, pop?: Map<string, Popularity>) {
-  return found
-    .map((a) => {
-      // An alias counts a step less than the name: Brian Tyler lists plain "Tyler" as an alias,
-      // but "ye" should still find Kanye West
-      const tier = Math.max(matchTier(a.name, q), ...(a.aliases ?? []).map((al) => matchTier(al.name, q) - 1));
-      return { a, tier, rank: fame(pop?.get(a.id), a.listens) + TIER_WEIGHT * tier + 0.3 * ((a.score ?? 0) / 100) };
-    })
-    .sort((x, y) => y.rank - x.rank);
-}
-
-function rankAlbums(found: AlbumCandidate[], q: string, pop?: Map<string, Popularity>) {
-  return found
-    .map((g) => {
-      const kind = (g.type === "EP" ? -0.3 : g.type === "Single" ? -0.6 : 0) + ((g.secondary ?? []).some((s) => MINOR_TYPES.has(s)) ? -0.8 : 0);
-      // Logged on Liner breaks ties between similar matches, but never outweighs the artist being searched for
-      const logged = g.logs ? Math.min(1, 0.25 * Math.log2(1 + g.logs)) : 0;
-      // Matching only through the artist's name ("tyler" → IGOR) counts a step less than the title,
-      // so the artist themself comes before their albums
-      const tier = matchTier(g.title, q) > 0 ? albumTier(g.title, g.artist, q) : Math.max(0, albumTier(g.title, g.artist, q) - 1);
-      return { g, rank: fame(pop?.get(g.id), g.listens) + TIER_WEIGHT * tier + kind + logged };
-    })
-    .sort((x, y) => y.rank - x.rank);
-}
-
-const artistSub = (a: MbArtistHit) => a.disambiguation || [a.type, a.country].filter(Boolean).join(" · ") || "Artist";
-const toAlbum = (g: { id: string; title: string; artist: string; year: string; type: string }): AlbumHit => ({
-  id: g.id,
-  title: g.title,
-  artist: g.artist,
-  year: g.year,
-  type: g.type,
-});
-
-/** Turns ranked candidates into what the search box shows. `topOf` finds the leading artist's most played albums. */
-async function present(
-  artists: ReturnType<typeof rankArtists>,
-  albums: ReturnType<typeof rankAlbums>,
-  topOf: (artistId: string) => Promise<AlbumHit[]>,
-): Promise<CatalogResults> {
-  const best = artists[0];
-  const lead = best && best.tier > 0 && best.rank - ARTIST_HANDICAP > (albums[0]?.rank ?? 0) ? "artists" : "albums";
-  let artistAlbums: CatalogResults["artistAlbums"] = null;
-  if (lead === "artists") {
-    let top = await topOf(best.a.id);
-    if (!top.length) top = albums.filter((x) => x.g.artistId === best.a.id).map((x) => toAlbum(x.g));
-    // Reissues and compilations often share a title ("Frank Sinatra" five times): keep the most played
-    const titles = new Set<string>();
-    top = top.filter((a) => !titles.has(normalize(a.title)) && titles.add(normalize(a.title))).slice(0, 6);
-    if (top.length) artistAlbums = { artist: { id: best.a.id, name: best.a.name, sub: artistSub(best.a) }, albums: top };
-  }
-  const shown = new Set(artistAlbums?.albums.map((a) => a.id));
-  return {
-    artists: artists.slice(0, 4).map(({ a }) => ({ id: a.id, name: a.name, sub: artistSub(a) })),
-    artistAlbums,
-    // Under an artist and their albums, fewer other albums are needed
-    albums: albums.filter((x) => !shown.has(x.g.id)).slice(0, artistAlbums ? 5 : 8).map((x) => toAlbum(x.g)),
-    lead,
-  };
-}
 
 /* ---------- Liner's own catalog ---------- */
 
@@ -168,12 +85,72 @@ async function savedTopAlbums(artistId: string): Promise<AlbumHit[]> {
   return rows.map((r) => ({ id: r.id, title: r.title, artist: r.artist_credit, year: r.first_release_date.slice(0, 4), type: r.primary_type }));
 }
 
-/** Instant results from Liner's own catalog: no network, a few hundred rows read at most. */
+/** Results from Liner's own catalog: a few hundred rows read at most, no outside service. */
 export async function searchLiner(raw: string): Promise<CatalogResults> {
   const q = normalize(raw);
-  if (q.length < 2) return EMPTY;
+  if (q.length < 2) return EMPTY_RESULTS;
   const found = await fromIndex(q);
-  return present(rankArtists(found.artists, q), rankAlbums(found.albums, q), savedTopAlbums);
+  const artists = rankArtists(found.artists, q);
+  const albums = rankAlbums(found.albums, q);
+  const lead = leadOf(artists, albums);
+  return assemble(artists, albums, lead, lead === "artists" ? await savedTopAlbums(artists[0].a.id) : []);
+}
+
+/* ---------- The popular-music index for the browser ---------- */
+
+/**
+ * The most played artists and albums in Liner's catalog, packed small for the browser to search
+ * as you type (src/lib/browser-search.ts):
+ *   a: [id, name, plays]                                   artists
+ *   g: [id, title, artist credit, artist (index into a, or -1), year, "A" album / "E" EP, plays]
+ * Ids are MusicBrainz UUIDs in base64url (22 characters instead of 36). Built at most every six
+ * hours and kept in memory: Turso bills by rows read, and this reads a few thousand.
+ */
+export type BrowserIndex = { v: 1; at: string; a: [string, string, number][]; g: [string, string, string, number, string, "A" | "E", number][] };
+
+const INDEX_ARTISTS = 3000;
+// About 50 bytes compressed each: 5,000 keeps the download near 250 KB
+const INDEX_ALBUMS = 5000;
+const INDEX_MS = 6 * 3_600_000;
+let browserIndex: { at: number; value: Promise<BrowserIndex> } | null = null;
+
+const packId = (uuid: string) => Buffer.from(uuid.replace(/-/g, ""), "hex").toString("base64url");
+
+export function getBrowserIndex(): Promise<BrowserIndex> {
+  if (!browserIndex || Date.now() - browserIndex.at > INDEX_MS) {
+    const value = (async (): Promise<BrowserIndex> => {
+      const [artists, albums] = await Promise.all([
+        all<{ id: string; name: string; listens: number }>(
+          "SELECT id, name, listens FROM artists WHERE listens > 0 ORDER BY listens DESC LIMIT ?",
+          INDEX_ARTISTS,
+        ),
+        all<{ id: string; title: string; artist_credit: string; artist_id: string | null; first_release_date: string; primary_type: string; listens: number }>(
+          `SELECT id, title, artist_credit, artist_id, first_release_date, primary_type, listens FROM albums
+            WHERE listens > 0 AND primary_type IN ('Album', 'EP') AND secondary_types = ''
+            ORDER BY listens DESC LIMIT ?`,
+          INDEX_ALBUMS,
+        ),
+      ]);
+      const position = new Map(artists.map((a, i) => [a.id, i]));
+      return {
+        v: 1,
+        at: new Date().toISOString(),
+        a: artists.map((a) => [packId(a.id), a.name, a.listens]),
+        g: albums.map((g) => [
+          packId(g.id),
+          g.title,
+          g.artist_credit,
+          g.artist_id ? (position.get(g.artist_id) ?? -1) : -1,
+          g.first_release_date.slice(0, 4),
+          g.primary_type === "EP" ? "E" : "A",
+          g.listens,
+        ]),
+      };
+    })();
+    browserIndex = { at: Date.now(), value };
+    value.catch(() => (browserIndex = null)); // try again on the next request
+  }
+  return browserIndex.value;
 }
 
 /* ---------- All of MusicBrainz ---------- */
@@ -206,7 +183,7 @@ const cache = new Map<string, { at: number; value: CatalogResults }>();
  */
 export async function searchCatalog(raw: string, signal?: AbortSignal): Promise<CatalogResults> {
   const q = normalize(raw);
-  if (q.length < 2) return EMPTY;
+  if (q.length < 2) return EMPTY_RESULTS;
   const hit = cache.get(q);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
 
@@ -228,14 +205,15 @@ export async function searchCatalog(raw: string, signal?: AbortSignal): Promise<
   if (signal?.aborted) throw signal.reason;
   if (artistsFound.status === "rejected" && albumsFound.status === "rejected") throw artistsFound.reason;
 
-  const value = await present(
-    artistsFound.status === "fulfilled" ? artistsFound.value.ranked : [],
-    albumsFound.status === "fulfilled" ? albumsFound.value : [],
-    async (artistId) => {
-      const fromLb = artistsFound.status === "fulfilled" ? (await artistsFound.value.top).map(toAlbum) : [];
-      return fromLb.length ? fromLb : savedTopAlbums(artistId).catch(() => []);
-    },
-  );
+  const artists = artistsFound.status === "fulfilled" ? artistsFound.value.ranked : [];
+  const albums = albumsFound.status === "fulfilled" ? albumsFound.value : [];
+  const lead = leadOf(artists, albums);
+  let top: AlbumHit[] = [];
+  if (lead === "artists" && artistsFound.status === "fulfilled") {
+    top = (await artistsFound.value.top).map(toAlbumHit);
+    if (!top.length) top = await savedTopAlbums(artists[0].a.id).catch(() => []);
+  }
+  const value = assemble(artists, albums, lead, top);
   // Keep only complete answers: a half-failed search should be tried again next time
   if (artistsFound.status === "fulfilled" && albumsFound.status === "fulfilled") {
     if (cache.size > 500) cache.clear();

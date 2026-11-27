@@ -1,92 +1,129 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CoverArt } from "./CoverArt";
 import { Avatar } from "./Avatar";
 import type { LogTarget } from "./LogSheet";
+import { loadPopularIndex, searchPopular, type PopularIndex } from "@/lib/browser-search";
+import { normalize } from "@/lib/match";
+import { EMPTY_RESULTS, confident, type AlbumHit, type ArtistHit, type CatalogResults } from "@/lib/rank";
 
-type ArtistHit = { id: string; name: string; sub: string };
-type AlbumHit = { id: string; title: string; artist: string; year: string; type: string };
-/** Ranked by src/lib/search.ts: best match and most played first. */
-type Catalog = {
-  artists: ArtistHit[];
-  artistAlbums: { artist: ArtistHit; albums: AlbumHit[] } | null;
-  albums: AlbumHit[];
-  lead: "artists" | "albums";
-};
-const NO_CATALOG: Catalog = { artists: [], artistAlbums: null, albums: [], lead: "albums" };
-/** Liner's own catalog, ranked the same way, plus members. */
-type LocalResults = Catalog & { members: { username: string; display_name: string }[] };
-const NO_LOCAL: LocalResults = { ...NO_CATALOG, members: [] };
+type Members = { username: string; display_name: string }[];
+/** Liner's own catalog from the server, ranked the same way, plus members. */
+type LocalResults = CatalogResults & { members: Members };
 
-const asCatalog = (d: Partial<Catalog> | undefined): Catalog => ({
+const asCatalog = (d: Partial<CatalogResults> | undefined): CatalogResults => ({
   artists: d?.artists ?? [],
   artistAlbums: d?.artistAlbums ?? null,
   albums: d?.albums ?? [],
   lead: d?.lead ?? "albums",
 });
+const hasAny = (r: CatalogResults | null | undefined): r is CatalogResults => !!r && (r.artists.length > 0 || r.albums.length > 0 || !!r.artistAlbums);
 
 type Item =
   | { kind: "album"; id: string; title: string; sub: string; year: string; group: string }
   | { kind: "artist"; id: string; title: string; sub: string; group: string }
-  | { kind: "member"; id: string; title: string; sub: string; group: string };
+  | { kind: "member"; id: string; title: string; sub: string; group: string }
+  | { kind: "more"; id: string; title: string; sub: string; group: string };
 
-/** ⌘K search across Liner's catalog, members, and the wider MusicBrainz catalog. */
+/**
+ * ⌘K search. Three sources, fastest first:
+ * 1. The popular-music index, downloaded once and searched in the browser on every keystroke.
+ * 2. Liner's server: members and rarer albums in Liner's catalog, added below without reshuffling.
+ * 3. All of MusicBrainz: slow, so it runs only when 1 and 2 have no good answer, or when asked.
+ * Every answer is kept while the box is open, so deleting a letter or retyping is instant.
+ */
 export function CommandPalette({ mode, onClose, onLog }: { mode: "go" | "log"; onClose: () => void; onLog: (t: LogTarget) => void }) {
   const router = useRouter();
   const [q, setQ] = useState("");
-  const [local, setLocal] = useState<LocalResults>(NO_LOCAL);
-  const [remote, setRemote] = useState<Catalog>(NO_CATALOG);
-  const [remoteState, setRemoteState] = useState<"idle" | "loading" | "done" | "error">("idle");
+  const [index, setIndex] = useState<PopularIndex | null>(null);
+  const [asked, setAsked] = useState<ReadonlySet<string>>(new Set());
   const [active, setActive] = useState(0);
+  // Answers by search term, kept while the box is open; null means that request failed
+  const [localCache, setLocalCache] = useState<ReadonlyMap<string, LocalResults | null>>(new Map());
+  const [remoteCache, setRemoteCache] = useState<ReadonlyMap<string, CatalogResults | null>>(new Map());
+  // Terms already answered, so the effects don't ask twice (read only inside effects)
+  const answeredTerms = useRef({ local: new Set<string>(), remote: new Set<string>() });
   const listRef = useRef<HTMLDivElement>(null);
+
+  const term = q.trim();
+  const nq = normalize(term);
+  const searching = nq.length >= 2;
+
+  useEffect(() => {
+    let live = true;
+    void loadPopularIndex().then((i) => live && setIndex(i));
+    return () => {
+      live = false;
+    };
+  }, []);
 
   const onQueryChange = (value: string) => {
     setQ(value);
     setActive(0);
-    if (value.trim().length < 2) {
-      setLocal(NO_LOCAL);
-      setRemote(NO_CATALOG);
-      setRemoteState("idle");
-    }
   };
 
+  // 1. Instant, in the browser
+  // React Compiler memoizes this, so it reruns only when the index or the search changes
+  const instant = index && searching ? searchPopular(index, term) : null;
+
+  // 2. Liner's server, a moment after typing pauses
   useEffect(() => {
-    const term = q.trim();
-    if (term.length < 2) return;
+    if (!searching || answeredTerms.current.local.has(term)) return;
     const ctrl = new AbortController();
-    const t1 = setTimeout(() => {
+    const save = (value: LocalResults | null) => {
+      answeredTerms.current.local.add(term);
+      setLocalCache((m) => new Map(m).set(term, value));
+    };
+    const t = setTimeout(() => {
       fetch(`/api/search?q=${encodeURIComponent(term)}`, { signal: ctrl.signal })
         .then((r) => r.json())
-        .then((d: Partial<LocalResults>) => setLocal({ ...asCatalog(d), members: d.members ?? [] }))
-        .catch(() => {});
-    }, 80);
-    const t2 = setTimeout(() => {
-      setRemoteState("loading");
-      fetch(`/api/search?scope=remote&q=${encodeURIComponent(term)}`, { signal: ctrl.signal })
-        .then((r) => r.json())
-        .then((d: Catalog & { error?: string }) => {
-          setRemote(asCatalog(d));
-          setRemoteState(d.error ? "error" : "done");
-          setActive(0); // the ranked results reorder the list: start again from the best match
-        })
-        .catch((e) => e.name !== "AbortError" && setRemoteState("error"));
-    }, 250);
+        .then((d: Partial<LocalResults>) => save({ ...asCatalog(d), members: d.members ?? [] }))
+        .catch((e) => e.name !== "AbortError" && save(null));
+    }, 120);
     return () => {
       ctrl.abort();
-      clearTimeout(t1);
-      clearTimeout(t2);
+      clearTimeout(t);
     };
-  }, [q]);
+  }, [term, searching]);
+
+  // 3. MusicBrainz, only when there's no good answer yet or the person asked
+  const localHit = localCache.get(term); // undefined while waiting
+  const remoteHit = remoteCache.get(term);
+  const baseline = hasAny(instant) ? instant : hasAny(localHit) ? localHit : null;
+  const baselineKnown = !!index || localHit !== undefined;
+  const answered = !!baseline && confident(baseline, nq);
+  const wantRemote = searching && remoteHit === undefined && (asked.has(term) || (baselineKnown && !answered));
+
+  useEffect(() => {
+    if (!wantRemote || answeredTerms.current.remote.has(term)) return;
+    const ctrl = new AbortController();
+    const save = (value: CatalogResults | null) => {
+      answeredTerms.current.remote.add(term);
+      setRemoteCache((m) => new Map(m).set(term, value));
+      setActive(0); // the ranked results may reorder the list: start again from the best match
+    };
+    const t = setTimeout(() => {
+      fetch(`/api/search?scope=remote&q=${encodeURIComponent(term)}`, { signal: ctrl.signal })
+        .then((r) => r.json())
+        .then((d: CatalogResults & { error?: string }) => save(d.error ? null : asCatalog(d)))
+        .catch((e) => e.name !== "AbortError" && save(null));
+    }, 200);
+    return () => {
+      ctrl.abort();
+      clearTimeout(t);
+    };
+  }, [wantRemote, term]);
 
   /*
-   * Liner's own catalog answers instantly, already ranked; for anything well known that's the
-   * final answer. When the wider search arrives it takes over (it includes Liner's matches too),
-   * with anything only the instant results had added after it. Either way the best section comes
-   * first: an artist and their most played albums, or albums.
+   * The best answer so far leads (MusicBrainz's when it has come back, as it includes Liner's
+   * matches too; otherwise the instant one); anything only the other sources found is added after
+   * it, so the top of the list doesn't jump. The best section comes first: an artist and their
+   * most played albums, or albums.
    */
-  const items = useMemo<Item[]>(() => {
+  const items = ((): Item[] => {
+    if (!searching) return [];
     const seen = new Set<string>();
     const album = (a: AlbumHit, group: string): Item[] => {
       if (seen.has(`album:${a.id}`)) return [];
@@ -98,22 +135,35 @@ export function CommandPalette({ mode, onClose, onLog }: { mode: "go" | "log"; o
       seen.add(`artist:${a.id}`);
       return [{ kind: "artist", id: a.id, title: a.name, sub: a.sub, group: "Artists" }];
     };
-    const members: Item[] =
-      mode === "go" ? local.members.map((m) => ({ kind: "member", id: m.username, title: m.display_name, sub: `@${m.username}`, group: "Members" })) : [];
-
-    const view = remoteState === "done" ? remote : local;
-    const extra = remoteState === "done" ? local : NO_CATALOG;
-    const artists = [...view.artists, ...extra.artists].flatMap(artist).slice(0, 4);
+    const sources = [remoteHit, instant, localHit].filter(hasAny);
+    const view = sources[0] ?? EMPTY_RESULTS;
+    const rest = sources.slice(1);
+    const artists = [...view.artists, ...rest.flatMap((s) => s.artists)].flatMap(artist).slice(0, 4);
     const fromArtist = view.artistAlbums ? view.artistAlbums.albums.flatMap((a) => album(a, `Popular from ${view.artistAlbums!.artist.name}`)) : [];
-    const albums = [...view.albums, ...extra.albums].flatMap((a) => album(a, "Albums")).slice(0, 10);
-    return view.lead === "artists" ? [...artists, ...fromArtist, ...albums, ...members] : [...albums, ...artists, ...members];
-  }, [local, remote, remoteState, mode]);
+    const albums = [...view.albums, ...rest.flatMap((s) => s.albums)].flatMap((a) => album(a, "Albums")).slice(0, 10);
+    const members: Item[] =
+      mode === "go" && localHit
+        ? localHit.members.map((m) => ({ kind: "member", id: m.username, title: m.display_name, sub: `@${m.username}`, group: "Members" }))
+        : [];
+    const more: Item[] =
+      remoteHit === undefined && !wantRemote
+        ? [{ kind: "more", id: term, title: `Search all of MusicBrainz for “${term}”`, sub: "For rarer music that isn’t on Liner yet", group: "Not it?" }]
+        : [];
+    // When albums lead, artists still come early: the best three albums, the artists, then the rest
+    const moreAlbums = albums.slice(3).map((a) => ({ ...a, group: "More albums" }));
+    const ordered = view.lead === "artists" ? [...artists, ...fromArtist, ...albums] : [...albums.slice(0, 3), ...artists, ...moreAlbums];
+    return [...ordered, ...members, ...more];
+  })();
 
   useEffect(() => {
     listRef.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
   const choose = (item: Item) => {
+    if (item.kind === "more") {
+      setAsked((s) => new Set(s).add(item.id));
+      return;
+    }
     if (item.kind === "album") {
       if (mode === "log") return onLog({ id: item.id, title: item.title, artist: item.sub, year: item.year });
       router.push(`/album/${item.id}`);
@@ -136,6 +186,7 @@ export function CommandPalette({ mode, onClose, onLog }: { mode: "go" | "log"; o
     }
   };
 
+  const found = items.some((i) => i.kind !== "more");
   let lastGroup = "";
   return (
     <>
@@ -160,7 +211,7 @@ export function CommandPalette({ mode, onClose, onLog }: { mode: "go" | "log"; o
           <span className="kbd">esc</span>
         </div>
         <div className="palette-results" id="palette-results" role="listbox" ref={listRef}>
-          {q.trim().length < 2 ? (
+          {!searching ? (
             <div className="palette-hint">
               {mode === "log" ? "Find the album you heard, then rate it." : "Type at least two letters. Anything on MusicBrainz can be found here."}
             </div>
@@ -174,7 +225,7 @@ export function CommandPalette({ mode, onClose, onLog }: { mode: "go" | "log"; o
                 <button
                   id={`palette-item-${i}`}
                   data-index={i}
-                  className="palette-item"
+                  className={`palette-item${item.kind === "more" ? " palette-more" : ""}`}
                   role="option"
                   aria-selected={i === active}
                   onMouseMove={() => setActive(i)}
@@ -184,6 +235,13 @@ export function CommandPalette({ mode, onClose, onLog }: { mode: "go" | "log"; o
                     <CoverArt id={item.id} title={item.title} />
                   ) : item.kind === "member" ? (
                     <Avatar username={item.id} name={item.title} size={44} link={false} />
+                  ) : item.kind === "more" ? (
+                    <span className="palette-more-icon" aria-hidden>
+                      <svg width="18" height="18" viewBox="0 0 24 24">
+                        <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" strokeWidth="2" />
+                        <path d="M20 20l-4-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                      </svg>
+                    </span>
                   ) : (
                     <span className="avatar" style={{ width: 44, height: 44, background: "var(--bg-hover)", color: "var(--text-soft)", fontSize: 16 }} aria-hidden>
                       {item.title[0]}
@@ -198,9 +256,9 @@ export function CommandPalette({ mode, onClose, onLog }: { mode: "go" | "log"; o
               </div>
             );
           })}
-          {q.trim().length >= 2 && remoteState === "loading" ? <div className="palette-hint">Searching the wider catalog…</div> : null}
-          {remoteState === "error" ? <div className="palette-hint">The music catalog isn’t responding right now. Showing Liner results only.</div> : null}
-          {q.trim().length >= 2 && remoteState === "done" && items.length === 0 ? <div className="palette-hint">Nothing found for “{q.trim()}”.</div> : null}
+          {searching && wantRemote ? <div className="palette-hint">Searching all of MusicBrainz…</div> : null}
+          {searching && remoteHit === null ? <div className="palette-hint">MusicBrainz isn’t responding right now. Showing Liner results only.</div> : null}
+          {searching && remoteHit && !found ? <div className="palette-hint">Nothing found for “{term}”.</div> : null}
         </div>
         <div className="palette-foot">
           <span>↑↓ to move</span>

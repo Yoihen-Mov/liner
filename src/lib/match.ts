@@ -11,8 +11,10 @@ export const words = (s: string) => [...new Set(normalize(s).split(" ").filter((
  * How well a name matches the search (already normalized): 3 the whole name, 2 the start of the
  * name (ignoring a leading "the"), 1 every word typed starts a word of the name, 0 no match.
  */
-export function matchTier(name: string, q: string): number {
-  const n = normalize(name);
+export const matchTier = (name: string, q: string) => tierOf(normalize(name), q);
+
+/** matchTier for a name that's already normalized: the browser normalizes its index once, not per keystroke. */
+export function tierOf(n: string, q: string): number {
   if (!n) return 0;
   if (n === q || n === `the ${q}`) return 3;
   if (n.startsWith(q) || n.startsWith(`the ${q}`)) return 2;
