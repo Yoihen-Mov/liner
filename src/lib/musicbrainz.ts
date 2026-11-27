@@ -114,8 +114,22 @@ async function upsertAlbums(groups: ReleaseGroup[]) {
   );
 }
 
-/** Make sure an album and its tracklist are in the local catalog. Returns false if MusicBrainz doesn't know it. */
-export async function ensureAlbum(id: string): Promise<boolean> {
+const importing = new Map<string, Promise<boolean>>();
+
+/**
+ * Make sure an album and its tracklist are in the local catalog. Returns false if MusicBrainz doesn't know it.
+ * Callers at the same time (an album page and its title, a double click) share one import.
+ */
+export function ensureAlbum(id: string): Promise<boolean> {
+  let job = importing.get(id);
+  if (!job) {
+    job = importAlbum(id).finally(() => importing.delete(id));
+    importing.set(id, job);
+  }
+  return job;
+}
+
+async function importAlbum(id: string): Promise<boolean> {
   if (!isMbid(id)) return false;
   const row = await get<{ tracks_fetched_at: string | null }>("SELECT tracks_fetched_at FROM albums WHERE id = ?", id);
   if (row?.tracks_fetched_at) return true;

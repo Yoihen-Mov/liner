@@ -2,16 +2,20 @@ import "server-only";
 import type { Metadata } from "next";
 import { albumStats, getAlbum, getArtist, getList, getMember, getReview } from "./queries";
 import { starText, year } from "./format";
+import { ensureAlbumQuick } from "./musicbrainz";
 
 /**
  * Page titles and share previews for the detail pages, so albums, artists and reviews read well
- * in search results and in link previews. Reads only what's already in the local catalog.
+ * in search results and in link previews.
  */
 const clip = (s: string, n = 155) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 
 export async function albumMeta(id: string): Promise<Metadata> {
-  const [a, stats] = await Promise.all([getAlbum(id), albumStats(id)]);
+  let a = await getAlbum(id);
+  // An album's first visit: it isn't in the catalog until the page imports it, so join that import
+  if (!a && (await ensureAlbumQuick(id).catch(() => false))) a = await getAlbum(id);
   if (!a) return { title: "Album" };
+  const stats = await albumStats(id);
   const title = `${a.title} by ${a.artist_credit}`;
   const rated = stats.avg ? `Rated ${stats.avg.toFixed(1)} out of 5 by ${stats.count} ${stats.count === 1 ? "member" : "members"}. ` : "";
   const description = `${rated}${a.primary_type || "Album"}${a.first_release_date ? `, ${year(a.first_release_date)}` : ""}. Tracklist, reviews and lists on Liner.`;
