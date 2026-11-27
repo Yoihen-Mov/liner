@@ -2,32 +2,116 @@
 
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
-import { createSession, destroySession, hashPassword, requireModerator, requireUser, verifyPassword, currentUser } from "./auth";
+import { after } from "next/server";
+import { createSession, destroySession, endOtherSessions, hashPassword, requireModerator, requireUser, verifyPassword, currentUser } from "./auth";
 import { REPORT_REASONS, TARGET_TYPES, reportTarget, type TargetType } from "./moderation";
 import { all, exists, get, run, tx, type Param } from "./db";
 import { ensureAlbum, ensureAlbumQuick } from "./musicbrainz";
 import { MAX_IMPORT_ITEMS, createImport, hasActiveImport, lastfmItems, runImport, type ImportItemInput } from "./imports";
+import { mailProvider, resetEmail, sendMail } from "./mail";
+import { RESET_MINUTES, canSendReset, clearResets, consumeResetToken, createResetToken } from "./resets";
+import { SITE_URL } from "./site";
 
-export type FormState = { error?: string } | undefined;
+/** `ok` carries a confirmation for forms that stay on the page. */
+export type FormState = { error?: string; ok?: string } | undefined;
 
 const USERNAME = /^[a-z0-9_]{3,20}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const readEmail = (form: FormData) => String(form.get("email") ?? "").trim().toLowerCase();
+const validEmail = (email: string) => email.length <= 254 && EMAIL.test(email);
+const PASSWORD_RULE = "Use at least 8 characters for your password.";
 
 /* ---------- Accounts ---------- */
 
 export async function signUp(_prev: FormState, form: FormData): Promise<FormState> {
   const username = String(form.get("username") ?? "").trim().toLowerCase();
   const displayName = String(form.get("display_name") ?? "").trim() || username;
+  const email = readEmail(form);
   const password = String(form.get("password") ?? "");
   if (!USERNAME.test(username)) return { error: "Usernames are 3–20 lowercase letters, numbers or underscores." };
-  if (password.length < 8) return { error: "Use at least 8 characters for your password." };
+  if (!validEmail(email)) return { error: "Enter your email, so you can reset your password if you forget it." };
+  if (password.length < 8) return { error: PASSWORD_RULE };
   if (await get("SELECT 1 AS x FROM users WHERE username = ?", username)) return { error: "That username is taken." };
   const res = await run(
-    "INSERT INTO users (username, display_name, password_hash) VALUES (?, ?, ?)",
-    username, displayName.slice(0, 40), hashPassword(password),
+    "INSERT INTO users (username, display_name, password_hash, email) VALUES (?, ?, ?, ?)",
+    username, displayName.slice(0, 40), hashPassword(password), email,
   );
   await createSession(Number(res.lastInsertRowid));
   redirect("/");
+}
+
+/**
+ * "Forgot your password?" Sends a single-use link to the email on the account. The reply is the
+ * same whether or not anything matched, and the lookup and sending happen after the response,
+ * so neither the message nor the timing reveals who has an account.
+ */
+export async function requestPasswordReset(_prev: FormState, form: FormData): Promise<FormState> {
+  const who = String(form.get("who") ?? "").trim().toLowerCase().replace(/^@/, "");
+  if (!who) return { error: "Enter your username or email." };
+  if (!mailProvider()) return { error: "This site can’t send email yet. Ask the person who runs it for a reset link." };
+  after(async () => {
+    const accounts = await all<{ id: number; username: string; email: string }>(
+      "SELECT id, username, email FROM users WHERE suspended_at IS NULL AND email IS NOT NULL AND (username = ? OR email = ?)",
+      who, who,
+    );
+    for (const a of accounts) {
+      if (!(await canSendReset(a.id))) continue;
+      const token = await createResetToken(a.id);
+      try {
+        await sendMail(resetEmail(a.email, a.username, `${SITE_URL}/reset?token=${token}`, RESET_MINUTES));
+      } catch (e) {
+        console.error("Password reset email failed", e);
+      }
+    }
+  });
+  return { ok: `If that matches an account with an email, a reset link is on its way. It works for ${RESET_MINUTES} minutes.` };
+}
+
+/** Sets a new password from a reset link, signs the member out everywhere else, and signs them in here. */
+export async function resetPassword(_prev: FormState, form: FormData): Promise<FormState> {
+  const token = String(form.get("token") ?? "");
+  const password = String(form.get("password") ?? "");
+  if (password.length < 8) return { error: PASSWORD_RULE };
+  if (password !== String(form.get("confirm") ?? "")) return { error: "Those two passwords don’t match." };
+  const userId = await tx(async () => {
+    const id = await consumeResetToken(token);
+    if (!id) return undefined;
+    await run("UPDATE users SET password_hash = ? WHERE id = ?", hashPassword(password), id);
+    await run("DELETE FROM sessions WHERE user_id = ?", id);
+    await clearResets(id);
+    return id;
+  });
+  if (!userId) return { error: "This link has expired or was already used. Ask for a new one." };
+  await createSession(userId);
+  redirect("/");
+}
+
+export async function changePassword(_prev: FormState, form: FormData): Promise<FormState> {
+  const me = await requireUser();
+  const password = String(form.get("password") ?? "");
+  const row = await get<{ password_hash: string }>("SELECT password_hash FROM users WHERE id = ?", me.id);
+  if (!row || !verifyPassword(String(form.get("current") ?? ""), row.password_hash)) return { error: "That isn’t your current password." };
+  if (password.length < 8) return { error: PASSWORD_RULE };
+  if (password !== String(form.get("confirm") ?? "")) return { error: "Those two passwords don’t match." };
+  await run("UPDATE users SET password_hash = ? WHERE id = ?", hashPassword(password), me.id);
+  await endOtherSessions(me.id);
+  await clearResets(me.id);
+  return { ok: "Password changed. You’re signed out on your other devices." };
+}
+
+/** The reset email controls the account, so changing it asks for the password. */
+export async function changeEmail(_prev: FormState, form: FormData): Promise<FormState> {
+  const me = await requireUser();
+  const email = readEmail(form);
+  if (!validEmail(email)) return { error: "That doesn’t look like an email address." };
+  const row = await get<{ password_hash: string }>("SELECT password_hash FROM users WHERE id = ?", me.id);
+  if (!row || !verifyPassword(String(form.get("current") ?? ""), row.password_hash)) return { error: "That isn’t your current password." };
+  await run("UPDATE users SET email = ? WHERE id = ?", email, me.id);
+  await clearResets(me.id); // links already sent to the old address stop working
+  refresh();
+  return { ok: "Email saved." };
 }
 
 export async function signIn(_prev: FormState, form: FormData): Promise<FormState> {

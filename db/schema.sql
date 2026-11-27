@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   role          TEXT NOT NULL DEFAULT 'member', -- 'member' | 'moderator'
   suspended_at  TEXT,
+  email         TEXT, -- lowercase; only for password resets, never shown. Not unique, so sign-up can't reveal who has an account
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -17,6 +18,15 @@ CREATE TABLE IF NOT EXISTS sessions (
   user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   expires_at TEXT NOT NULL
 );
+
+-- Single-use password reset links. Only a SHA-256 of the token is stored, so a database leak can't be used to reset.
+CREATE TABLE IF NOT EXISTS password_resets (
+  token_hash TEXT PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS password_resets_user ON password_resets(user_id, created_at);
 
 -- Catalog, keyed by MusicBrainz ids
 CREATE TABLE IF NOT EXISTS artists (

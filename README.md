@@ -31,6 +31,16 @@ The app runs on Render's free web service, and the data lives in a free Turso da
    TURSO_DATABASE_URL=libsql://… TURSO_AUTH_TOKEN=… npm run make-moderator -- <your username>
    ```
 
+5. **Password reset email** (optional, but members can't reset a forgotten password without it). Render's free tier blocks SMTP, so Liner sends through an email service's HTTPS API. In Render › Environment, set `MAIL_FROM` (for example `Liner <hello@yourdomain.com>`) and one key:
+   - `BREVO_API_KEY` from [Brevo](https://www.brevo.com): can send from a single address you verify, so it works without owning a domain. Mail from a free address such as Gmail is more likely to land in spam.
+   - `RESEND_API_KEY` from [Resend](https://resend.com): needs a domain you own and verify, and delivers better. Its free plan allows 100 emails a day.
+
+   Until one is set, the Forgot password page says email isn't set up yet, and you can make a one-hour reset link yourself, after checking it's really them:
+
+   ```bash
+   TURSO_DATABASE_URL=libsql://… TURSO_AUTH_TOKEN=… SITE_URL=https://<your site> npm run reset-link -- <username>
+   ```
+
 Every push to `main` deploys again. Good to know:
 
 - **It sleeps.** After 15 minutes without visitors, Render stops the free service; the next visit takes about a minute to wake it. 750 free hours a month is enough to run one service all month.
@@ -38,7 +48,7 @@ Every push to `main` deploys again. Good to know:
 - **Imports pause while it sleeps** and pick up again the next time the member opens `/import`.
 - **Free limits:** Turso's free plan has 5 GB of storage, 500 million row reads and 10 million row writes a month, and one day of point-in-time restore.
 - **Turso is being acquired by Supabase** (announced October 2026). Turso says existing databases keep running; pricing could change later.
-- **Local development is unchanged.** Without `TURSO_DATABASE_URL`, the app uses `db/liner.db`.
+- **Local development is unchanged.** Without `TURSO_DATABASE_URL`, the app uses `db/liner.db`, and without an email key, reset emails are printed in the dev server's output.
 - **Optional environment variables** (Render › Environment): `SITE_URL` once you add a custom domain, so link previews use it; `MUSICBRAINZ_CONTACT` with an email MusicBrainz can reach you at (defaults to the site URL); `LASTFM_API_KEY` to turn on Last.fm imports.
 - **If the build can't find Node 26**, add `NODE_VERSION` = `24` in Render. Node 24 has everything the app uses, but it has only been tested on 26.
 
@@ -50,6 +60,7 @@ Every push to `main` deploys again. Good to know:
 | Logging | Quick-log sheet: date, half-star rating (tap, drag or arrow keys), like, review, relisten, optional per-track ratings. ⌘Enter saves. Album tracklists show each track’s average and mark standout tracks. |
 | Social | Follow members; chronological feed that ends with “You’re caught up”; review likes and comments; notifications for follows, likes and comments; taste match (0–100%) on profiles and in suggestions; album pages lead with the average from people you follow. |
 | Imports | `/import`: Spotify extended streaming history (parsed in the browser), any CSV with artist and album columns, and Last.fm (needs `LASTFM_API_KEY` in `.env.local`). Albums are matched to MusicBrainz in the background and land in the diary marked Imported, never in feeds. |
+| Accounts | Sign up with username, email and password. Forgot password sends a single-use link that works for an hour (only its hash is stored); the reply never reveals whether an account exists, and each account gets at most three emails an hour. Resetting signs you out everywhere else. Settings to change your email (asks for your password) and password. |
 | Everywhere | Page titles and link previews for albums, artists, reviews, profiles and lists; a bottom tab bar on phones. |
 | Profiles | Top 5, stats, rating spread, diary by month, reviews, lists. A Stats tab per year or all time: logs per month, ratings, top artists, genres (from MusicBrainz, filled in the background), decades, favourites and most played. |
 | Year in Liner | `/u/[username]/year/[year]`: album of the year, top five, top artist, genre and busiest month, how your ratings compare with everyone’s, and your closest taste match, with a story-sized share card. |

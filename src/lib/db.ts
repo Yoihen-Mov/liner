@@ -29,7 +29,11 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["lists", "hidden_at", "TEXT"],
   ["logs", "imported", "INTEGER NOT NULL DEFAULT 0"],
   ["albums", "genres_fetched_at", "TEXT"],
+  ["users", "email", "TEXT"],
 ];
+
+/** Indexes on added columns, which schema.sql can't create before the columns exist. */
+const ADDED_INDEXES = ["CREATE INDEX IF NOT EXISTS users_email ON users(email)"];
 
 async function prepare(db: Client) {
   if (!isRemote()) await db.execute("PRAGMA journal_mode = WAL");
@@ -38,6 +42,7 @@ async function prepare(db: Client) {
     const cols = await db.execute(`PRAGMA table_info(${table})`);
     if (!cols.rows.some((c) => c.name === column)) await db.execute(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   }
+  for (const sql of ADDED_INDEXES) await db.execute(sql);
 }
 
 declare global {

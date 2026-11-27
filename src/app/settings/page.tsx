@@ -2,10 +2,11 @@ import { Suspense } from "react";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { currentUser } from "@/lib/auth";
+import { accountEmail, currentUser } from "@/lib/auth";
 import { blockedMembers, mutedMembers, type Member } from "@/lib/queries";
 import { Avatar } from "@/components/Avatar";
 import { PageSkeleton, Section } from "@/components/Blocks";
+import { EmailForm, PasswordForm } from "@/components/Forms";
 import { UndoRelationship } from "@/components/Safety";
 
 export const metadata: Metadata = { title: "Settings" };
@@ -21,7 +22,7 @@ export default function SettingsPage() {
 async function Settings() {
   const me = await currentUser();
   if (!me) redirect("/signin?next=/settings");
-  const [blocked, muted] = await Promise.all([blockedMembers(me.id), mutedMembers(me.id)]);
+  const [blocked, muted, email] = await Promise.all([blockedMembers(me.id), mutedMembers(me.id), accountEmail(me.id)]);
 
   const people = (list: Member[], kind: "block" | "mute", empty: string) =>
     list.length ? (
@@ -45,11 +46,22 @@ async function Settings() {
     <div className="shell page stack" style={{ maxWidth: 720 }}>
       <header>
         <div className="eyebrow">Settings</div>
-        <h1 className="page-title" style={{ marginTop: 10 }}>Privacy and safety</h1>
+        <h1 className="page-title" style={{ marginTop: 10 }}>Account and privacy</h1>
         <p className="soft" style={{ margin: "8px 0 0" }}>
           Your listen-later queue is always private. You can <Link href="/import" className="muted-link" style={{ color: "var(--text)" }}>import your listening history</Link> any time. Read the <Link href="/guidelines" className="muted-link" style={{ color: "var(--text)" }}>community guidelines</Link>.
         </p>
       </header>
+      <Section title="Email">
+        <p className="soft small" style={{ margin: "0 0 14px" }}>
+          {email
+            ? "Where password reset links go. It’s never shown to anyone."
+            : "Add an email so you can reset your password if you forget it. It’s never shown to anyone."}
+        </p>
+        <EmailForm email={email} />
+      </Section>
+      <Section title="Password">
+        <PasswordForm username={me.username} />
+      </Section>
       <Section title={`Blocked · ${blocked.length}`}>
         <p className="soft small" style={{ margin: "0 0 8px" }}>
           Blocked members can’t see your profile or reviews, follow you, like or comment, and you won’t see theirs. They aren’t told.

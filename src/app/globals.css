@@ -319,6 +319,13 @@ aside .section-title { font-size: 21px; }
 .check { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text-soft); cursor: pointer; }
 .check input { accent-color: var(--accent); width: 16px; height: 16px; }
 .form-error { color: var(--accent-text); font-size: 14px; }
+.form-ok { margin: 0; padding: 2px 0 2px 12px; border-left: 4px solid var(--accent); font-size: 14px; color: var(--text); }
+.form-done { margin-top: 32px; padding-top: 18px; border-top: 2px solid var(--text); }
+.field-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.field-link { font-size: 12px; color: var(--text-soft); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+.field-link:hover { color: var(--text); text-decoration-color: var(--accent); }
+.field-hint { font-size: 13px; color: var(--text-faint); }
+.settings-form { display: flex; flex-direction: column; gap: 16px; max-width: 420px; }
 .auth { max-width: 420px; margin: 0 auto; padding: 72px 0 96px; }
 .auth form { display: flex; flex-direction: column; gap: 18px; margin-top: 32px; }
 

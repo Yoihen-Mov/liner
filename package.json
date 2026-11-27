@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "seed": "node scripts/seed.mjs",
-    "make-moderator": "node scripts/make-moderator.mjs"
+    "make-moderator": "node scripts/make-moderator.mjs",
+    "reset-link": "node scripts/reset-link.mjs"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",

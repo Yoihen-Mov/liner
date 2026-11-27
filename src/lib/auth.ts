@@ -51,6 +51,17 @@ export async function destroySession() {
   jar.delete(SESSION_COOKIE);
 }
 
+/** Signs the member out on every other device, keeping this browser signed in. */
+export async function endOtherSessions(userId: number) {
+  const id = (await cookies()).get(SESSION_COOKIE)?.value ?? "";
+  await run("DELETE FROM sessions WHERE user_id = ? AND id != ?", userId, id);
+}
+
+/** The email a member resets their password with. Private: only for their own settings page. */
+export async function accountEmail(userId: number): Promise<string | null> {
+  return (await get<{ email: string | null }>("SELECT email FROM users WHERE id = ?", userId))?.email ?? null;
+}
+
 /**
  * The signed-in member, or null. Every page calls this first, so it also marks the point where
  * rendering waits for a real request: pages after it read live data and the clock (relative times).
