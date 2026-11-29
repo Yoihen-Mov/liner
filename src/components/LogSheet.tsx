@@ -13,12 +13,12 @@ export type LogTarget = {
   hasLogged?: boolean;
   rating?: number | null;
   liked?: boolean;
+  /** When it was last played (ISO), from listening sync: the date starts on that day. */
+  listenedAt?: string;
 };
 
-const localToday = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-};
+const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const localToday = () => localDay(new Date());
 
 /** The quick-log sheet: date, half-star rating, like, optional review. Built to take under five seconds. */
 export function LogSheet({
@@ -30,7 +30,11 @@ export function LogSheet({
   onClose: () => void;
   onSaved: (toast: { message: string; href?: string; linkText?: string }) => void;
 }) {
-  const [date, setDate] = useState(localToday);
+  const [date, setDate] = useState(() => {
+    const played = target.listenedAt ? localDay(new Date(target.listenedAt)) : "";
+    const today = localToday();
+    return played && played <= today ? played : today;
+  });
   const [rating, setRating] = useState<number | null>(target.rating ?? null);
   const [liked, setLiked] = useState(!!target.liked);
   const [review, setReview] = useState("");

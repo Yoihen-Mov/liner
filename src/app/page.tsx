@@ -9,7 +9,11 @@ import { ActivityCard, Empty, PageSkeleton, Section } from "@/components/Blocks"
 import { CoverArt } from "@/components/CoverArt";
 import { Avatar } from "@/components/Avatar";
 import { FollowButton, LogButton } from "@/components/Controls";
-import { year } from "@/lib/format";
+import { NotNowButton } from "@/components/Listening";
+import { agoText, plural, year } from "@/lib/format";
+import { linkedService, playSuggestions, SERVICE_NAMES, syncListening, type ListenService, type PlaySuggestion } from "@/lib/listening";
+import { after } from "next/server";
+import { lastfmEnabled } from "@/lib/imports";
 
 export default function Home() {
   return (
@@ -92,13 +96,19 @@ async function Landing() {
 }
 
 async function Feed({ me }: { me: User }) {
-  const [items, queued, popular, members] = await Promise.all([feed(me.id), queueFor(me.id), popularAlbums(6), suggestedMembers(me.id, 3)]);
+  const [items, queued, popular, members, service] = await Promise.all([
+    feed(me.id), queueFor(me.id), popularAlbums(6), suggestedMembers(me.id, 3), linkedService(me.id),
+  ]);
+  const played = service ? await playSuggestions(me.id) : [];
+  // New plays are read after the page is sent (at most every 15 minutes), so they're here next visit
+  if (service) after(() => syncListening(me.id));
   const queue = queued.slice(0, 3);
   const suggestions = await Promise.all(members.map(async (m) => ({ ...m, match: (await tasteMatch(me.id, m.id)).score })));
   return (
     <div className="shell page">
       <div className="two-col">
         <div>
+          {service && played.length ? <BeenPlaying albums={played} service={service} /> : null}
           <h1 className="page-title">From people you follow</h1>
           <p className="meta feed-note">Newest first · No algorithm</p>
           {items.length ? (
@@ -153,6 +163,14 @@ async function Feed({ me }: { me: User }) {
               </div>
             </Section>
           ) : null}
+          {service ? null : (
+            <Section title="Log faster">
+              <p className="soft small" style={{ margin: "0 0 12px" }}>
+                Link ListenBrainz{lastfmEnabled() ? " or Last.fm" : ""} and Liner suggests the albums you’ve been playing, ready to log.
+              </p>
+              <Link href="/settings" className="btn btn-sm">Link your listening</Link>
+            </Section>
+          )}
           <Section title="Popular this week" link={{ href: "/discover", label: "More" }}>
             <div className="grid" style={{ gridTemplateColumns: "repeat(3, 1fr)", gap: 12 }}>
               {popular.map((a) => (
@@ -165,5 +183,51 @@ async function Feed({ me }: { me: User }) {
         </aside>
       </div>
     </div>
+  );
+}
+
+/** Albums the member has been playing on their linked account and hasn't logged yet. */
+function BeenPlaying({ albums, service }: { albums: PlaySuggestion[]; service: ListenService }) {
+  return (
+    <section className="been-playing" aria-labelledby="been-playing">
+      <h2 id="been-playing" className="section-title">
+        <span>You’ve been playing</span>
+        <Link href="/settings">From {SERVICE_NAMES[service]}</Link>
+      </h2>
+      <div className="divided">
+        {albums.map((a) => (
+          <div key={a.id} className="row played-row">
+            <Link href={`/album/${a.id}`} style={{ width: 56, flex: "none" }}>
+              <CoverArt id={a.id} title={a.title} />
+            </Link>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <Link href={`/album/${a.id}`} className="tile-title muted-link" style={{ display: "block" }}>{a.title}</Link>
+              <div className="tile-sub">{a.artist_credit}</div>
+              <div className="faint small">
+                {plural(a.plays, "play")} · {plural(a.song_count, "song")} · played {agoText(a.last_played)}
+              </div>
+            </div>
+            <div className="played-actions">
+              <LogButton
+                signedIn
+                quiet
+                target={{
+                  id: a.id,
+                  title: a.title,
+                  artist: a.artist_credit,
+                  year: year(a.first_release_date),
+                  hasLogged: !!a.has_logged,
+                  rating: a.rating,
+                  liked: !!a.liked,
+                  listenedAt: a.last_played,
+                }}
+              />
+              <NotNowButton albumId={a.id} title={a.title} />
+            </div>
+          </div>
+        ))}
+      </div>
+      <p className="faint small" style={{ margin: "10px 0 0" }}>Only you see this.</p>
+    </section>
   );
 }

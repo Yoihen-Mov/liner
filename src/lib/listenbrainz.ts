@@ -43,7 +43,8 @@ type LbOptions = {
   timeout?: number;
 };
 
-async function lb<T>(path: string, body?: unknown, { signal, background = false, timeout = TIMEOUT }: LbOptions = {}): Promise<T | null> {
+/** One request within ListenBrainz's rate limit. The response whatever its status, or null if ListenBrainz didn't answer. */
+async function lbFetch(path: string, body?: unknown, { signal, background = false, timeout = TIMEOUT }: LbOptions = {}): Promise<Response | null> {
   if (background && budget.remaining < 10 && Date.now() < budget.resetAt) await sleep(budget.resetAt - Date.now() + 200);
   const headers: Record<string, string> = { "User-Agent": USER_AGENT, Accept: "application/json" };
   if (body) headers["Content-Type"] = "application/json";
@@ -63,9 +64,18 @@ async function lb<T>(path: string, body?: unknown, { signal, background = false,
     if (Number.isFinite(resetIn) && res.headers.has("x-ratelimit-reset-in")) budget.resetAt = Date.now() + resetIn * 1000;
     if (res.status === 429 && background) {
       await sleep(Math.max(1000, budget.resetAt - Date.now() + 200));
-      return lb<T>(path, body, { signal, background, timeout });
+      return lbFetch(path, body, { signal, background, timeout });
     }
-    return res.ok ? ((await res.json()) as T) : null;
+    return res;
+  } catch {
+    return null;
+  }
+}
+
+async function lb<T>(path: string, body?: unknown, options: LbOptions = {}): Promise<T | null> {
+  const res = await lbFetch(path, body, options);
+  try {
+    return res?.ok ? ((await res.json()) as T) : null;
   } catch {
     return null;
   }
@@ -181,4 +191,47 @@ export async function topAlbumsForArtist(artistId: string, signal?: AbortSignal,
     .slice(0, 30); // plenty for search; keeps the day-long cache small
   remember(topCache, artistId, albums);
   return albums;
+}
+
+/* ---------- A member's own listens (listening sync) ---------- */
+
+export type LbListen = {
+  listened_at: number;
+  track_metadata: {
+    artist_name?: string;
+    track_name?: string;
+    release_name?: string;
+    additional_info?: { release_group_mbid?: string };
+    mbid_mapping?: { release_group_mbid?: string; recording_name?: string } | null;
+  };
+};
+
+/** Whether a ListenBrainz user exists. Null if ListenBrainz didn't answer. */
+export async function listenbrainzUserExists(username: string): Promise<boolean | null> {
+  const res = await lbFetch(`/user/${encodeURIComponent(username)}/listen-count`, undefined, { timeout: 8000 });
+  if (!res) return null;
+  if (res.status === 404) return false;
+  return res.ok ? true : null;
+}
+
+/**
+ * A member's public listens after `since` (unix seconds), at most `pages` × 1000 of them, oldest
+ * first. Given a start time, ListenBrainz returns the listens just after it, so each page starts
+ * where the last one ended. "missing" when there's no such user; null if ListenBrainz didn't answer.
+ */
+export async function listenbrainzListens(username: string, since: number, pages = 5): Promise<LbListen[] | "missing" | null> {
+  const listens: LbListen[] = [];
+  let from = since;
+  for (let page = 0; page < pages; page++) {
+    const res = await lbFetch(`/user/${encodeURIComponent(username)}/listens?count=1000&min_ts=${from}`, undefined, { background: true, timeout: 15_000 });
+    if (!res) return null;
+    if (res.status === 404) return "missing";
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as { payload?: { listens?: LbListen[] } } | null;
+    const batch = data?.payload?.listens ?? [];
+    listens.push(...batch);
+    if (batch.length < 1000) break;
+    from = Math.max(...batch.map((l) => l.listened_at));
+  }
+  return listens.sort((a, b) => a.listened_at - b.listened_at);
 }

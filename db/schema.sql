@@ -279,3 +279,37 @@ CREATE TABLE IF NOT EXISTS album_genres (
   PRIMARY KEY (album_id, genre)
 );
 CREATE INDEX IF NOT EXISTS album_genres_genre ON album_genres(genre);
+
+-- ---------- Listening sync ----------
+-- A member's linked ListenBrainz or Last.fm account. Liner only reads their public plays, to
+-- suggest albums to log; the link and the plays are never shown to anyone else.
+CREATE TABLE IF NOT EXISTS listening_links (
+  user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  service    TEXT NOT NULL CHECK (service IN ('listenbrainz', 'lastfm')),
+  username   TEXT NOT NULL,
+  cursor     INTEGER NOT NULL DEFAULT 0, -- unix seconds of the newest play read so far
+  synced_at  TEXT,
+  error      TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Plays per album in the member's current run of listening to it. A gap of 30 days starts a new run.
+CREATE TABLE IF NOT EXISTS album_plays (
+  user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  album_id     TEXT NOT NULL REFERENCES albums(id),
+  plays        INTEGER NOT NULL DEFAULT 0,
+  song_count   INTEGER NOT NULL DEFAULT 0,
+  songs        TEXT NOT NULL DEFAULT '', -- the different songs played, normalized, one per line (at most 40)
+  first_played TEXT NOT NULL, -- ISO 8601, UTC
+  last_played  TEXT NOT NULL,
+  dismissed_at TEXT,
+  PRIMARY KEY (user_id, album_id)
+);
+CREATE INDEX IF NOT EXISTS album_plays_recent ON album_plays(user_id, last_played);
+
+-- Album names as streaming services spell them, matched to the catalog once and remembered
+CREATE TABLE IF NOT EXISTS album_names (
+  name_key   TEXT PRIMARY KEY, -- normalized artist, a newline, then the normalized album title
+  album_id   TEXT,             -- null: looked up, no confident match
+  checked_at TEXT NOT NULL
+) WITHOUT ROWID;

@@ -560,3 +560,14 @@ details summary { cursor: pointer; }
 .recap-fact-big { font-stretch: 75%; font-weight: 800; text-transform: uppercase; font-size: 34px; line-height: 0.95; }
 .recap-notes p { margin: 0 0 8px; font-size: 18px; color: var(--text-soft); }
 .recap-notes b { color: var(--text); font-weight: 600; }
+
+/* Listening sync: albums you've been playing, on the home page */
+.been-playing { margin-bottom: 44px; }
+.played-row { padding: 12px 0; gap: 14px; }
+.played-actions { display: flex; gap: 6px; flex: none; }
+@media (max-width: 560px) {
+  .played-row { flex-wrap: wrap; }
+  .played-actions { width: 100%; padding-left: 70px; }
+  /* Three on a phone, so the feed is still in reach */
+  .been-playing .played-row:nth-child(n + 4) { display: none; }
+}

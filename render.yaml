@@ -19,7 +19,7 @@ services:
       # Optional, added in the Dashboard under Environment when needed:
       #   SITE_URL             your custom domain, e.g. https://liner.fm (defaults to the onrender.com URL)
       #   MUSICBRAINZ_CONTACT  an email or URL MusicBrainz can reach you at (defaults to SITE_URL)
-      #   LASTFM_API_KEY       turns on Last.fm history import
+      #   LASTFM_API_KEY       turns on Last.fm history import and Last.fm listening sync
       #   MAIL_FROM            sender for password reset emails, e.g. Liner <hello@yourdomain.com>
       #   BREVO_API_KEY or RESEND_API_KEY   the email service that sends them (Render's free tier blocks SMTP)
       #   LISTENBRAINZ_TOKEN   optional but recommended: free from your ListenBrainz account settings; speeds up the catalog pre-load

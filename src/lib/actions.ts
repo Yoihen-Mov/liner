@@ -11,6 +11,7 @@ import { MAX_IMPORT_ITEMS, createImport, hasActiveImport, lastfmItems, runImport
 import { mailProvider, resetEmail, sendMail } from "./mail";
 import { RESET_MINUTES, canSendReset, clearResets, consumeResetToken, createResetToken } from "./resets";
 import { checkRatingBurst, flagMembers, refreshTrust } from "./trust";
+import { checkAccount, syncListening, type ListenService } from "./listening";
 import { SITE_URL } from "./site";
 
 /** `ok` carries a confirmation for forms that stay on the page. */
@@ -577,4 +578,57 @@ export async function importLastfm(_prev: FormState, form: FormData): Promise<Fo
   void runImport(id);
   refresh();
   return {};
+}
+
+/* ---------- Listening sync ---------- */
+
+const LISTEN_USERNAME: Record<ListenService, RegExp> = {
+  listenbrainz: /^[A-Za-z0-9_.-]{1,64}$/,
+  lastfm: /^[A-Za-z][A-Za-z0-9_-]{1,14}$/,
+};
+
+export async function linkListening(_prev: FormState, form: FormData): Promise<FormState> {
+  const me = await currentUser();
+  if (!me) return { error: "Sign in to link your listening." };
+  const service = String(form.get("service") ?? "") as ListenService;
+  const username = String(form.get("username") ?? "").trim().replace(/^@/, "");
+  if (!(service in LISTEN_USERNAME)) return { error: "Choose ListenBrainz or Last.fm." };
+  if (!LISTEN_USERNAME[service].test(username)) {
+    return { error: `That doesn’t look like a ${service === "lastfm" ? "Last.fm" : "ListenBrainz"} username.` };
+  }
+  const problem = await checkAccount(service, username);
+  if (problem) return { error: problem };
+  await run(
+    `INSERT INTO listening_links (user_id, service, username) VALUES (?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET service = excluded.service, username = excluded.username, cursor = 0,
+       synced_at = NULL, error = NULL, created_at = datetime('now')`,
+    me.id, service, username,
+  );
+  // A different account's plays aren't this one's
+  await run("DELETE FROM album_plays WHERE user_id = ?", me.id);
+  after(() => syncListening(me.id, { force: true }));
+  refresh();
+  return { ok: "Linked. Reading your last two weeks of plays now." };
+}
+
+export async function syncListeningNow() {
+  const me = await requireUser();
+  after(() => syncListening(me.id, { force: true }));
+  refresh();
+}
+
+export async function unlinkListening() {
+  const me = await requireUser();
+  await tx(async () => {
+    await run("DELETE FROM album_plays WHERE user_id = ?", me.id);
+    await run("DELETE FROM listening_links WHERE user_id = ?", me.id);
+  });
+  refresh();
+}
+
+/** "Not now" on a suggestion: hidden until the member starts a new run of listening to it. */
+export async function dismissPlay(albumId: string) {
+  const me = await requireUser();
+  await run("UPDATE album_plays SET dismissed_at = datetime('now') WHERE user_id = ? AND album_id = ?", me.id, albumId);
+  refresh();
 }

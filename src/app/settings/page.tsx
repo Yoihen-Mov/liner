@@ -3,12 +3,16 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { accountEmail, currentUser } from "@/lib/auth";
-import { setBlindRatings } from "@/lib/actions";
+import { setBlindRatings, syncListeningNow } from "@/lib/actions";
+import { isSyncing, listeningLink, SERVICE_NAMES } from "@/lib/listening";
+import { lastfmEnabled } from "@/lib/imports";
+import { agoText, plural } from "@/lib/format";
 import { blockedMembers, mutedMembers, type Member } from "@/lib/queries";
 import { Avatar } from "@/components/Avatar";
 import { PageSkeleton, Section } from "@/components/Blocks";
 import { EmailForm, PasswordForm } from "@/components/Forms";
 import { UndoRelationship } from "@/components/Safety";
+import { ListeningForm, UnlinkListeningButton } from "@/components/Listening";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -23,7 +27,8 @@ export default function SettingsPage() {
 async function Settings() {
   const me = await currentUser();
   if (!me) redirect("/signin?next=/settings");
-  const [blocked, muted, email] = await Promise.all([blockedMembers(me.id), mutedMembers(me.id), accountEmail(me.id)]);
+  const [blocked, muted, email, link] = await Promise.all([blockedMembers(me.id), mutedMembers(me.id), accountEmail(me.id), listeningLink(me.id)]);
+  const reading = !link?.synced_at || isSyncing(me.id);
 
   const people = (list: Member[], kind: "block" | "mute", empty: string) =>
     list.length ? (
@@ -61,6 +66,37 @@ async function Settings() {
           <span className={`chip${me.blind_ratings ? " pill-accent" : ""}`}>{me.blind_ratings ? "On" : "Off"}</span>
           <button className="btn">{me.blind_ratings ? "Turn off" : "Turn on"}</button>
         </form>
+      </Section>
+      <Section title="Listening sync">
+        <p className="soft small" style={{ margin: "0 0 14px" }}>
+          Link your listening account and your home page suggests the albums you’ve been playing, ready to log in one tap. Liner
+          reads only your public plays, and nobody else on Liner sees them. Listen on Spotify?{" "}
+          <a href="https://listenbrainz.org/settings/music-services/details/" className="muted-link" style={{ color: "var(--text)" }} target="_blank" rel="noreferrer">
+            ListenBrainz can record your Spotify plays
+          </a>{" "}
+          for you.
+        </p>
+        {link ? (
+          <div className="stack" style={{ gap: 14 }}>
+            <p style={{ margin: 0 }}>
+              Linked to {SERVICE_NAMES[link.service]} as <strong>{link.username}</strong>.{" "}
+              <span className="soft small">
+                {reading
+                  ? "Reading your plays…"
+                  : `Last read ${agoText(link.synced_at!)} · ${plural(link.albums, "album")} found`}
+              </span>
+            </p>
+            {link.error ? <p className="form-error">{link.error}</p> : null}
+            <div className="row" style={{ gap: 10 }}>
+              <form action={syncListeningNow}>
+                <button className="btn" disabled={isSyncing(me.id)}>Sync now</button>
+              </form>
+              <UnlinkListeningButton />
+            </div>
+          </div>
+        ) : (
+          <ListeningForm lastfm={lastfmEnabled()} />
+        )}
       </Section>
       <Section title="Email">
         <p className="soft small" style={{ margin: "0 0 14px" }}>

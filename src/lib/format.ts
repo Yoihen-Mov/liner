@@ -18,6 +18,12 @@ export function timeAgo(s: string, now = Date.now()): string {
   return shortDate(s.slice(0, 10));
 }
 
+/** timeAgo as words in a sentence: "just now", "5m ago", "on 23 Nov 2026". */
+export function agoText(s: string, now = Date.now()): string {
+  const t = timeAgo(s, now);
+  return t === "just now" ? t : /^\d+[mhd]$/.test(t) ? `${t} ago` : `on ${t}`;
+}
+
 /** "2026-11-23" -> "23 Nov 2026" */
 export function shortDate(d: string): string {
   const [y, m, day] = d.split("-").map(Number);
