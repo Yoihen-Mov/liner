@@ -11,9 +11,8 @@ import { Avatar } from "@/components/Avatar";
 import { FollowButton, LogButton } from "@/components/Controls";
 import { NotNowButton } from "@/components/Listening";
 import { agoText, plural, year } from "@/lib/format";
-import { linkedService, playSuggestions, SERVICE_NAMES, syncListening, type ListenService, type PlaySuggestion } from "@/lib/listening";
+import { linkedService, playSuggestions, syncListening, type PlaySuggestion } from "@/lib/listening";
 import { after } from "next/server";
-import { lastfmEnabled } from "@/lib/imports";
 
 export default function Home() {
   return (
@@ -108,7 +107,7 @@ async function Feed({ me }: { me: User }) {
     <div className="shell page">
       <div className="two-col">
         <div>
-          {service && played.length ? <BeenPlaying albums={played} service={service} /> : null}
+          {service && played.length ? <BeenPlaying albums={played} /> : null}
           <h1 className="page-title">From people you follow</h1>
           <p className="meta feed-note">Newest first · No algorithm</p>
           {items.length ? (
@@ -166,7 +165,7 @@ async function Feed({ me }: { me: User }) {
           {service ? null : (
             <Section title="Log faster">
               <p className="soft small" style={{ margin: "0 0 12px" }}>
-                Link ListenBrainz{lastfmEnabled() ? " or Last.fm" : ""} and Liner suggests the albums you’ve been playing, ready to log.
+                Link your listening history and Liner suggests the albums you’ve been playing, ready to log.
               </p>
               <Link href="/settings" className="btn btn-sm">Link your listening</Link>
             </Section>
@@ -187,12 +186,12 @@ async function Feed({ me }: { me: User }) {
 }
 
 /** Albums the member has been playing on their linked account and hasn't logged yet. */
-function BeenPlaying({ albums, service }: { albums: PlaySuggestion[]; service: ListenService }) {
+function BeenPlaying({ albums }: { albums: PlaySuggestion[] }) {
   return (
     <section className="been-playing" aria-labelledby="been-playing">
       <h2 id="been-playing" className="section-title">
         <span>You’ve been playing</span>
-        <Link href="/settings">From {SERVICE_NAMES[service]}</Link>
+        <Link href="/settings">Settings</Link>
       </h2>
       <div className="divided">
         {albums.map((a) => (

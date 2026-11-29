@@ -14,7 +14,6 @@ import { USER_AGENT } from "./site";
  */
 
 export type ListenService = "listenbrainz" | "lastfm";
-export const SERVICE_NAMES: Record<ListenService, string> = { listenbrainz: "ListenBrainz", lastfm: "Last.fm" };
 
 /** How far back the first sync reads, and the most a later one ever goes back. */
 const FIRST_SYNC_DAYS = 14;
@@ -59,8 +58,8 @@ type Read = { plays: Play[]; newest: number } | { error: string; missing?: boole
 
 async function readListenbrainz(username: string, since: number): Promise<Read> {
   const listens = await listenbrainzListens(username, since);
-  if (listens === "missing") return { error: "We couldn’t find that ListenBrainz user.", missing: true };
-  if (!listens) return { error: "ListenBrainz isn’t responding right now. We’ll try again soon." };
+  if (listens === "missing") return { error: "We couldn’t find that username.", missing: true };
+  if (!listens) return { error: "Your plays couldn’t be read just now. We’ll try again soon." };
   const plays: Play[] = [];
   for (const l of listens) {
     const m = l.track_metadata;
@@ -111,8 +110,8 @@ async function readLastfm(username: string, since: number): Promise<Read> {
 export async function checkAccount(service: ListenService, username: string): Promise<string | null> {
   if (service === "listenbrainz") {
     const exists = await listenbrainzUserExists(username);
-    if (exists === null) return "ListenBrainz isn’t responding right now. Try again in a minute.";
-    return exists ? null : "We couldn’t find that ListenBrainz user.";
+    if (exists === null) return "We couldn’t check that username just now. Try again in a minute.";
+    return exists ? null : "We couldn’t find that username.";
   }
   if (!lastfmEnabled()) return "Last.fm isn’t set up on this server yet.";
   const read = await readLastfm(username, Math.floor(Date.now() / 1000) - DAY);

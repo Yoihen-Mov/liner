@@ -26,7 +26,20 @@ export function ListeningForm({ lastfm }: { lastfm: boolean }) {
       )}
       <div className="field">
         <label htmlFor="listen-username">{service === "lastfm" ? "Last.fm" : "ListenBrainz"} username</label>
-        <input id="listen-username" name="username" className="input" autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={64} required />
+        <input id="listen-username" name="username" className="input" autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={64} required aria-describedby="listen-hint" />
+        <span id="listen-hint" className="field-hint">
+          {service === "lastfm" ? (
+            "Your plays need to be public on Last.fm."
+          ) : (
+            <>
+              Listen on Spotify?{" "}
+              <a href="https://listenbrainz.org/settings/music-services/details/" className="muted-link" style={{ color: "var(--text)" }} target="_blank" rel="noreferrer">
+                Connect it there
+              </a>{" "}
+              and your plays are recorded from then on.
+            </>
+          )}
+        </span>
       </div>
       {state?.error ? <p className="form-error" role="alert">{state.error}</p> : null}
       {state?.ok ? <p className="form-ok" role="status">{state.ok}</p> : null}

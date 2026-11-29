@@ -592,9 +592,9 @@ export async function linkListening(_prev: FormState, form: FormData): Promise<F
   if (!me) return { error: "Sign in to link your listening." };
   const service = String(form.get("service") ?? "") as ListenService;
   const username = String(form.get("username") ?? "").trim().replace(/^@/, "");
-  if (!(service in LISTEN_USERNAME)) return { error: "Choose ListenBrainz or Last.fm." };
+  if (!(service in LISTEN_USERNAME)) return { error: "Choose where your plays are." };
   if (!LISTEN_USERNAME[service].test(username)) {
-    return { error: `That doesn’t look like a ${service === "lastfm" ? "Last.fm" : "ListenBrainz"} username.` };
+    return { error: "That doesn’t look like a valid username." };
   }
   const problem = await checkAccount(service, username);
   if (problem) return { error: problem };

@@ -4,7 +4,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { accountEmail, currentUser } from "@/lib/auth";
 import { setBlindRatings, syncListeningNow } from "@/lib/actions";
-import { isSyncing, listeningLink, SERVICE_NAMES } from "@/lib/listening";
+import { isSyncing, listeningLink } from "@/lib/listening";
 import { lastfmEnabled } from "@/lib/imports";
 import { agoText, plural } from "@/lib/format";
 import { blockedMembers, mutedMembers, type Member } from "@/lib/queries";
@@ -69,17 +69,13 @@ async function Settings() {
       </Section>
       <Section title="Listening sync">
         <p className="soft small" style={{ margin: "0 0 14px" }}>
-          Link your listening account and your home page suggests the albums you’ve been playing, ready to log in one tap. Liner
-          reads only your public plays, and nobody else on Liner sees them. Listen on Spotify?{" "}
-          <a href="https://listenbrainz.org/settings/music-services/details/" className="muted-link" style={{ color: "var(--text)" }} target="_blank" rel="noreferrer">
-            ListenBrainz can record your Spotify plays
-          </a>{" "}
-          for you.
+          Link your listening history and your home page suggests the albums you’ve been playing, ready to log in one tap. Liner
+          reads only your public plays, and nobody else on Liner sees them.
         </p>
         {link ? (
           <div className="stack" style={{ gap: 14 }}>
             <p style={{ margin: 0 }}>
-              Linked to {SERVICE_NAMES[link.service]} as <strong>{link.username}</strong>.{" "}
+              Linked as <strong>{link.username}</strong>.{" "}
               <span className="soft small">
                 {reading
                   ? "Reading your plays…"
